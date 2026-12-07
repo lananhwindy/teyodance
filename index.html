@@ -65,6 +65,8 @@ textarea{width:100%;font:12px monospace;background:var(--sf);color:var(--ink);bo
 .student-class>summary strong{white-space:nowrap;color:var(--ac);font-size:13px}
 .student-class .scroll{border:0;border-radius:0;box-shadow:none}
 .student-class table{min-width:850px}
+.student-class .note-col{width:150px;min-width:130px;max-width:170px;font-size:12px}
+@media(max-width:700px){.student-class>summary{padding:11px}.student-class>summary strong{font-size:12px}}
 </style>
 </head>
 <body>
@@ -73,7 +75,7 @@ textarea{width:100%;font:12px monospace;background:var(--sf);color:var(--ink);bo
 <button data-v="home">Tổng quan</button><button data-v="students">Học viên</button><button data-v="cal">Lịch học</button><button data-v="att">Điểm danh</button><button data-v="pay">Thanh toán</button><button data-v="pk">Lớp học</button><button data-v="tc">Giáo viên</button><button data-v="ot">Báo cáo</button>
 </nav>
 <main id="app"></main>
-<footer class="m" style="text-align:center;padding:0 16px 30px">Phiên bản web: 05/12/2026, bản 9</footer>
+<footer class="m" style="text-align:center;padding:0 16px 30px">Phiên bản web: 05/12/2026, bản 9 · danh sách học viên theo lớp</footer>
 <datalist id="names"></datalist><div id="rmd"></div>
 <dialog id="dlg"><form id="f"><h3 id="dt"></h3><div id="fb"></div><div class="acts"><button type="button" class="g" id="cx">Hủy</button><button class="p" id="ok">Lưu</button></div></form></dialog>
 <script>
@@ -175,9 +177,7 @@ function enrol(pre={}){const C=S.classes;if(!C.length){openForm('Chưa có lớp
 function pkForm(id){const c=S.classes.find(x=>x.id===id)||{};
  openForm(id?'Sửa lớp':'Thêm lớp',[{k:'name',l:'Tên lớp',v:c.name,r:1},{k:'days',l:'Các thứ học (ví dụ 2,4,6; Chủ nhật ghi 8)',v:c.days,r:1},{k:'time',l:'Giờ bắt đầu',t:'time',v:c.time||'19:00'},{k:'dur',l:'Thời lượng mỗi buổi (phút)',t:'number',v:c.dur||60,r:1},{k:'price',l:'Học phí 1 tháng (đ)',t:'number',v:c.price,r:1},{k:'spm',l:'Số buổi mỗi tháng',t:'number',v:c.spm,r:1},{k:'single',l:'Giá học lẻ 1 buổi (đ)',t:'number',v:c.single,r:1},{k:'trial',l:'Giá học thử (đ, 0 nếu miễn phí)',t:'number',v:c.trial,r:1},{k:'tid',l:'Người dạy',t:'select',o:[['','Tôi tự dạy'],...S.teachers.filter(t=>!t.off||t.id===c.tid).map(t=>[t.id,t.name])],v:c.tid||''},{k:'tfrom',l:'Nếu đổi người dạy: áp dụng từ ngày',t:'date',v:today()},{k:'max',l:'Sĩ số tối đa (0 = không giới hạn)',t:'number',v:c.max||0},{k:'room',l:'Phòng tập (để cảnh báo trùng giờ)',v:c.room},{k:'color',l:'Màu của lớp',t:'color',v:c.color||PAL[S.classes.length%PAL.length]}],d=>{
   const o={name:d.name.trim(),days:d.days.replace(/\s/g,''),time:d.time,dur:+d.dur||60,price:+d.price,spm:+d.spm,single:+d.single,trial:+d.trial,tid:c.tid||'',color:d.color,max:+d.max||0,room:(d.room||'').trim()};
-  let cid=id,oldTid=id?(c.tid||''):'';
-  if(id)Object.assign(c,o);else{cid=uid();S.classes.push({id:cid,...o})}
-  if((d.tid||'')!==oldTid)setTeacher(cid,d.tid,d.tfrom||today());save()})}
+  let cid=id;if(id)Object.assign(c,o);else{cid=uid();S.classes.push({id:cid,...o})}if((d.tid||'')!==(o.tid||''))setTeacher(cid,d.tid,d.tfrom||today());save()})}
 V.pk=()=>`<div class="tool"><button class="p" data-a="newpk">Thêm lớp học</button><label class="m">Giảm giá combo 3 tháng <input id="cb" type="number" min="0" max="90" value="${S.cfg.combo}" style="width:70px"> %</label><label class="m">Học 2 lớp giảm <input id="cb2" type="number" min="0" max="90" value="${cf('two')}" style="width:70px"> %/lớp</label><label class="m">Nhóm 1 tháng giảm <input id="cg1" type="number" min="0" max="90" value="${cf('g1')}" style="width:70px"> %</label><label class="m">Nhóm 3 tháng giảm <input id="cg3" type="number" min="0" max="90" value="${cf('g3')}" style="width:70px"> %</label></div><div class="scroll"><table><tr><th>Lớp</th><th>Lịch học</th><th class="r">1 tháng</th><th class="r">Combo 3 tháng</th><th class="r">Lẻ / thử</th><th></th></tr>${S.classes.map(c=>`<tr style="background:${bgc(ccol(c))}"><td><b>${cd(c.id)}${esc(c.name)}</b><div class="m">${c.spm} buổi/tháng · GV: ${esc((S.teachers.find(t=>t.id===tOf(c.id,today()))||{name:'tôi'}).name)} · ${S.enr.filter(e=>e.cid===c.id&&!e.left&&isLatest(e)).length} học viên${c.max?' / tối đa '+c.max:''}</div>${cwarn(c)}${histT(c)}</td><td>${esc(dl(c))}</td><td class="r">${fmt(planPrice(c,'m1'))}</td><td class="r">${fmt(planPrice(c,'m3'))}</td><td class="r">${fmt(c.single)} / ${fmt(c.trial)}</td><td><button class="b" data-a="editpk" data-id="${c.id}">Sửa</button><button class="b" data-a="delpk" data-id="${c.id}">Xóa</button></td></tr>`).join('')}</table></div>`;
 V.att=()=>{const dow=new Date(adate+'T00:00').getDay(),code=dow===0?'8':String(dow+1),sc=c=>String(c.days).split(',').includes(code);
  const cs=[...S.classes].sort((a,b)=>sc(b)-sc(a)),tot=S.att.filter(a=>a.date===adate).length;
@@ -245,14 +245,20 @@ function applyTheme(){const T=Object.assign({},TD,S.cfg.theme),r=document.docume
 function themeForm(){const T=Object.assign({},TD,S.cfg.theme);
  openForm('Tùy chỉnh giao diện',[{k:'sname',l:'Tên studio',v:S.cfg.name||''},{k:'ac',l:'Màu chủ đạo',t:'color',v:T.ac},{k:'mode',l:'Chế độ',t:'select',o:[['auto','Theo thiết bị'],['light','Sáng'],['dark','Tối']],v:T.mode},{k:'bg',l:'Màu nền (chế độ sáng)',t:'select',o:[['hong','Hồng nhạt'],['trang','Trắng'],['xanh','Xanh nhạt'],['vang','Vàng kem'],['tim','Tím nhạt']],v:T.bg}],d=>{S.cfg.theme={ac:d.ac,mode:d.mode,bg:d.bg};S.cfg.name=d.sname.trim();save()})}
 $('#th').onclick=themeForm;
-function rows(){
- const k=q.trim().toLowerCase();
+function rows(){const k=q.trim().toLowerCase();
+ const L=S.enr.filter(e=>(showAll||!e.left&&!hidden(e))&&(!k||e.name.toLowerCase().includes(k)||e.phone.includes(k))).sort((a,b)=>a.start<b.start?1:-1);
+ if(!L.length)return '<div class="scroll empty">Chưa có học viên nào. Bấm “Đăng ký học viên” để bắt đầu.</div>';
+ return `<div class="scroll"><table><tr><th>Học viên</th><th>Gói và thời hạn</th><th>Số buổi</th><th>Học phí</th><th>Tình trạng</th><th></th></tr>${L.map(e=>{const i=info(e);
+ return `<tr><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div></td><td>${cd(e.cid)}${esc(i.p.name)}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' dự kiến xong ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td></tr>`}).join('')}</table></div>`}
+const bgc=col=>`color-mix(in srgb,${esc(col)} 24%,var(--sf))`;
+const fg=c=>{if(!/^#[0-9a-f]{6}$/i.test(c))return '#fff';const n=parseInt(c.slice(1),16),r=n>>16,g=n>>8&255,b=n&255;return (r*299+g*587+b*114)/1000>150?'#2a1f3d':'#fff'};
+function rows(){const k=q.trim().toLowerCase();
  const L=S.enr.filter(e=>(showAll||!e.left&&!hidden(e))&&(!k||e.name.toLowerCase().includes(k)||e.phone.includes(k)));
  if(!L.length)return '<div class="scroll empty">Chưa có học viên nào. Bấm “Đăng ký học viên” để bắt đầu.</div>';
  const ids=[...S.classes.map(c=>c.id),...new Set(L.map(e=>e.cid).filter(id=>!S.classes.some(c=>c.id===id)))];
  const G=ids.map(id=>({id,L:L.filter(e=>e.cid===id).sort((a,b)=>a.name.localeCompare(b.name,'vi')||(a.start<b.start?1:-1))})).filter(g=>g.L.length);
- return G.map((g,idx)=>{const c=cls(g.id);return `<details class="student-class" ${idx===0?'open':''}><summary><span><b>${esc(c.name)}</b><small>${esc(dl(c))}</small></span><strong>${g.L.length} lượt đăng ký</strong></summary><div class="scroll"><table><tr><th>Học viên</th><th>Gói và kỳ học</th><th>Buổi</th><th>Học phí</th><th>Tình trạng</th><th>Thao tác</th><th>Ghi chú</th></tr>${g.L.map(e=>{const i=info(e);return `<tr><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div>${e.grp||e.two?`<div>${e.grp?'<span class="chip ok">Nhóm bạn</span> ':''}${e.two?'<span class="chip ok">Học 2 lớp</span>':''}</div>`:''}${e.parent?`<div class="m">PH: ${esc(e.parent)}</div>`:''}</td><td>${esc(PL[e.plan]||'')}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' → ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}<div class="m">/ ${fmt(i.p.price)}</div></td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}${i.debt>0?'<div><span class="chip bad">Nợ '+fmt(i.debt)+'</span></div>':''}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="pause" data-id="${e.id}">Bảo lưu</button><button class="b" data-a="move" data-id="${e.id}">Chuyển lớp</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td><td>${memoCell(e)}</td></tr>`}).join('')}</table></div></details>`}).join('');
-}
+ return `<div class="scroll"><table><tr><th>Lớp</th><th>Học viên</th><th>Hình thức và thời hạn</th><th>Số buổi</th><th>Học phí</th><th>Tình trạng</th><th>Ghi chú</th><th></th></tr>${G.map(g=>g.L.map((e,j)=>{const i=info(e),c=cls(g.id),col=ccol(c);
+ return `<tr style="background:${bgc(col)}">${j?'':`<td rowspan="${g.L.length}" style="background:${esc(col)};color:${fg(col)};font-weight:700;min-width:110px">${esc(c.name)}<div style="font-weight:400;font-size:12px">${esc(dl(c))}</div></td>`}<td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div>${e.grp||e.two?`<div>${e.grp?'<span class="chip ok">Nhóm bạn</span> ':''}${e.two?'<span class="chip ok">Học 2 lớp</span>':''}</div>`:''}${e.parent?`<div class="m">PH: ${esc(e.parent)}</div>`:''}${e.note?`<div class="m">${esc(e.note)}</div>`:''}</td><td>${esc(PL[e.plan]||'')}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' dự kiến xong ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${memoCell(e)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="pause" data-id="${e.id}">Bảo lưu</button><button class="b" data-a="move" data-id="${e.id}">Chuyển lớp</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td></tr>`}).join('')).join('')}</table></div>`}
 let rm=today().slice(0,7);
 const paused=(e,s)=>!!e&&(e.pause||[]).some(p=>s>=p.from&&s<=p.to);
 const tmin=t=>{const[h,m]=(t||'0:0').split(':').map(Number);return h*60+m};
@@ -373,7 +379,7 @@ function delForm(e){const same=o=>o.cid===e.cid&&o.name===e.name&&o.phone===e.ph
  openForm('Xóa học viên: '+e.name,[{msg:'Lớp '+cls(e.cid).name+', kỳ bắt đầu '+vd(e.start)+'.'},{k:'how',l:'Bạn muốn xóa',t:'select',o:[['one','Chỉ kỳ này (các kỳ khác và các học viên khác giữ nguyên)'],['all','Học viên này khỏi lớp (mọi kỳ, mọi khoản đóng)']]}],d=>{
   const ids=d.how==='all'?S.enr.filter(same).map(x=>x.id):[e.id];
   if(d.how==='one'){const prev=S.enr.filter(o=>same(o)&&o.start<e.start).sort((a,b)=>a.start<b.start?1:-1)[0];if(prev)prev.noRenew=true}
-  S.enr=S.enr.filter(x=>!ids.includes(x.id));S.pay=S.pay.filter(x=>!ids.includes(x.eid));save()},'Xóa')}
+  S.enr=S.enr.filter(x=>!ids.includes(x.id));S.pay=S.pay.filter(x=>!ids.includes(x.eid));S.att=S.att.filter(x=>!ids.includes(x.eid));save()},'Xóa')}
 function endings(){const t=today(),lim=addD(t,RD),old=addD(t,-30);return S.enr.filter(e=>!e.left&&e.plan!=='trial').map(e=>({e,i:info(e)})).filter(({e,i})=>{if(!(i.p.months>0&&i.exp&&i.exp<=lim&&i.exp>=old))return false;
   const nx=S.enr.find(o=>o.id!==e.id&&!o.left&&o.cid===e.cid&&o.name===e.name&&o.phone===e.phone&&o.start>e.start);return !nx||info(nx).debt>0}).sort((a,b)=>a.i.exp<b.i.exp?-1:1)}
 V.home=()=>{const t=today(),[hy,hn]=hm.split('-').map(Number);
@@ -417,12 +423,28 @@ function matchF(e,i,home){if(F.cid&&e.cid!==F.cid)return false;if(F.days&&dkey(c
 function filterBar(full){const o=(v,t,cur)=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(t)}</option>`,sel=(k,L)=>`<select data-f="${k}">${L.map(x=>o(x[0],x[1],F[k])).join('')}</select>`;
  return `<div class="fbar"><input type="search" id="fq" placeholder="Tìm tên hoặc SDT" value="${esc(F.q)}">${sel('cid',[['','Tất cả lớp']].concat(S.classes.map(c=>[c.id,clabel(c)])))}${sel('days',[['','Tất cả lịch (thứ)']].concat([...new Set(S.classes.map(dkey))].map(k=>[k,'Thứ '+k.split(',').map(x=>x==8?'CN':x).join('-')])))}${sel('pay',[['','Đóng tiền: tất cả'],['unpaid','Chưa đóng'],['part','Đóng một phần'],['debt','Còn nợ (cả hai)'],['paid','Đã đóng đủ']])}${sel('plan',[['','Gói: tất cả'],['m1','1 tháng'],['m3','Combo 3 tháng'],['single','Học lẻ'],['trial','Học thử']])}${full?sel('st',[['active','Đang học'],['new','Khóa mới'],['done','Học đủ buổi'],['left','Đã nghỉ'],['all','Tất cả']])+sel('sort',[['cls','Xếp theo lớp'],['name','Theo tên'],['end','Hết khóa gần nhất'],['unpaid','Chưa đóng trước']]):''}<button class="b" data-a="fclear">Xóa bộ lọc</button></div>`}
 V.students=()=>`<div class="tool"><button class="p" data-a="new">Đăng ký học viên</button><button class="b" data-a="imp">Nhập từ Google Sheet</button></div>${filterBar(true)}<div id="sl"></div>`;
-function rows(){const ci=e=>S.classes.findIndex(c=>c.id===e.cid),L=S.enr.map(e=>({e,i:info(e)})).filter(x=>matchF(x.e,x.i));
- const fd=x=>x.e.left?(x.e.leftAt||x.i.exp||x.e.start):(x.i.exp||x.e.start),nm=(a,b)=>a.e.name.localeCompare(b.e.name,'vi'),S0={cls:(a,b)=>ci(a.e)-ci(b.e)||nm(a,b),name:nm,end:(a,b)=>(a.i.exp||'9')<(b.i.exp||'9')?-1:1,unpaid:(a,b)=>b.i.debt-a.i.debt||nm(a,b)};
- L.sort(F.st==='done'||F.st==='left'?(a,b)=>fd(a)<fd(b)?1:-1:(S0[F.sort]||S0.cls));
+function rows(){
+ const ci=e=>S.classes.findIndex(c=>c.id===e.cid);
+ const L=S.enr.map(e=>({e,i:info(e)})).filter(x=>matchF(x.e,x.i));
+ const fd=x=>x.e.left?(x.e.leftAt||x.i.exp||x.e.start):(x.i.exp||x.e.start);
+ const nm=(a,b)=>a.e.name.localeCompare(b.e.name,'vi');
+ const sorts={cls:(a,b)=>ci(a.e)-ci(b.e)||nm(a,b),name:nm,end:(a,b)=>(a.i.exp||'9999')<(b.i.exp||'9999')?-1:1,unpaid:(a,b)=>b.i.debt-a.i.debt||nm(a,b)};
+ L.sort(F.st==='done'||F.st==='left'?(a,b)=>fd(a)<fd(b)?1:-1:(sorts[F.sort]||sorts.cls));
  if(!L.length)return '<div class="scroll empty">Không có học viên nào khớp bộ lọc.</div>';
- return `<div class="m" style="margin-bottom:6px">${L.length} dòng</div><div class="scroll"><table><tr><th>Học viên</th><th>Lớp</th><th>Gói và kỳ học</th><th>Buổi</th><th>Học phí</th><th>Tình trạng</th><th></th><th>Ghi chú</th></tr>${L.map(({e,i})=>{const c=cls(e.cid),col=ccol(c),pd2=prevDebt(e);
-  return `<tr style="background:${bgl(col)}"><td style="border-left:6px solid ${esc(col)}"><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div>${e.grp||e.two?`<div>${e.grp?'<span class="chip ok">Nhóm bạn</span> ':''}${e.two?'<span class="chip ok">Học 2 lớp</span>':''}</div>`:''}${e.parent?`<div class="m">PH: ${esc(e.parent)}</div>`:''}</td><td>${esc(c.name)}<div class="m">${esc(dl(c))}</div></td><td>${esc(PL[e.plan]||'')}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' → ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}<div class="m">/ ${fmt(i.p.price)}</div></td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}${i.debt>0?'<div><span class="chip '+(i.paid>0?'warn':'bad')+'">'+(i.paid>0?'Nợ '+fmt(i.debt):'Chưa đóng')+'</span></div>':''}${pd2>0?'<div class="m" style="color:var(--bad)">Nợ kỳ trước '+fmt(pd2)+'</div>':''}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="pause" data-id="${e.id}">Bảo lưu</button><button class="b" data-a="move" data-id="${e.id}">Chuyển lớp</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td><td>${memoCell(e)}</td></tr>`}).join('')}</table></div>`}
+ const groups=[...new Set(L.map(x=>x.e.cid))].map(cid=>({cid,c:cls(cid),items:L.filter(x=>x.e.cid===cid)}));
+ return `<div class="m" style="margin:0 0 8px">${L.length} lượt đăng ký · ${groups.length} lớp</div>`+
+ groups.map((g,idx)=>`<details class="student-class" ${F.cid===g.cid||(!F.cid&&idx===0)?'open':''}>
+ <summary><span><b>${esc(g.c.name)}</b><small>${esc(dl(g.c))}</small></span><strong>${g.items.length} lượt đăng ký</strong></summary>
+ <div class="scroll"><table><tr><th>Học viên</th><th>Gói và thời hạn</th><th>Số buổi</th><th>Học phí</th><th>Tình trạng</th><th>Thao tác</th><th class="note-col">Ghi chú</th></tr>
+ ${g.items.map(({e,i})=>{const c=g.c;
+ return `<tr><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div>${e.grp||e.two?`<div>${e.grp?'<span class="chip ok">Nhóm bạn</span> ':''}${e.two?'<span class="chip ok">Học 2 lớp</span>':''}</div>`:''}${e.parent?`<div class="m">PH: ${esc(e.parent)}</div>`:''}</td>
+ <td>${esc(PL[e.plan]||'')}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' dự kiến xong ')+vd(i.exp):''}</div></td>
+ <td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td>
+ <td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td>
+ <td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td>
+ <td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="pause" data-id="${e.id}">Bảo lưu</button><button class="b" data-a="move" data-id="${e.id}">Chuyển lớp</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td>
+ <td class="note-col">${memoCell(e)}</td></tr>`}).join('')}</table></div></details>`).join('');
+}
 $('#app').addEventListener('change',e=>{const k=e.target.dataset.f;if(k){F[k]=e.target.value;render()}});
 $('#app').addEventListener('input',e=>{if(e.target.id==='fq'){const p=e.target.selectionStart;F.q=e.target.value;render();const n=$('#fq');if(n){n.focus();n.setSelectionRange(p,p)}}});
 $('#app').addEventListener('click',ev=>{if(ev.target.closest('[data-a="fclear"]')){F={cid:'',days:'',pay:'',plan:'',st:'active',q:'',sort:F.sort};render()}});
