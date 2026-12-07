@@ -68,6 +68,11 @@ textarea{width:100%;font:12px monospace;background:var(--sf);color:var(--ink);bo
 .note-edit{border:0;background:transparent;color:var(--ac);cursor:pointer;font-size:15px;padding:3px 5px}
 .class-section table{min-width:900px}
 @media(max-width:700px){.class-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.class-picker button{text-align:left}}
+
+.filter-panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;align-items:end;background:var(--sf);border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0 18px}
+.filter-panel label{font-size:12px;color:var(--mute);font-weight:700}
+.filter-panel select{margin-top:4px;font-size:14px;padding:8px}
+.filter-total{font-weight:800;color:var(--ac);padding:9px 4px}
 </style>
 </head>
 <body>
@@ -86,7 +91,7 @@ textarea{width:100%;font:12px monospace;background:var(--sf);color:var(--ink);bo
 <button data-v="home">Tổng quan</button><button data-v="students">Học viên</button><button data-v="cal">Lịch học</button><button data-v="att">Điểm danh</button><button data-v="pay">Thanh toán</button><button data-v="pk">Lớp học</button><button data-v="tc">Giáo viên</button><button data-v="ot">Báo cáo</button>
 </nav>
 <main id="app"></main>
-<footer class="m" style="text-align:center;padding:0 16px 30px">Phiên bản web: 05/12/2026, bản 7 · giao diện theo lớp</footer>
+<footer class="m" style="text-align:center;padding:0 16px 30px">Phiên bản web: 05/12/2026, bản 8.1 · sửa đếm trùng</footer>
 <datalist id="names"></datalist>
 <dialog id="dlg"><form id="f"><h3 id="dt"></h3><div id="fb"></div><div class="acts"><button type="button" class="g" id="cx">Hủy</button><button class="p" id="ok">Lưu</button></div></form></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -103,7 +108,7 @@ const vd=s=>s?s.split('-').reverse().join('/'):'';
 const fmt=n=>Math.round(n).toLocaleString('vi-VN')+'đ';
 function addM(s,m){const[y,mo,d]=s.split('-').map(Number);const t=new Date(y,mo-1+m,d);if(t.getDate()!==d)t.setDate(0);return iso(t)}
 const def=()=>({classes:[{id:'a',name:'Lớp 2-4-6',days:'2,4,6',time:'19:00',price:900000,spm:12,single:150000,trial:100000},{id:'b',name:'Lớp 3-5',days:'3,5',time:'19:00',price:700000,spm:8,single:150000,trial:100000},{id:'c',name:'Lớp T7-CN',days:'7,8',time:'09:00',price:700000,spm:8,single:150000,trial:100000}],cfg:{combo:20},enr:[],att:[],sess:[],exc:[],hol:[],cost:[],sub:[],adj:[],teachers:[],pay:[]});
-let S=def(),view='home',q='',showAll=false,adate=today(),pm=today().slice(0,7),studentClass='all';
+let S=def(),view='home',q='',showAll=false,adate=today(),pm=today().slice(0,7),studentClass='all',studentDay='all',studentPayment='all',studentPlan='all';
 let supabaseClient=null, currentUser=null, currentStudioId=null, cloudVersion=0;
 let cloudBusy=false, cloudQueued=false, applyingRemote=false, realtimeChannel=null;
 const sync=t=>$('#sync').textContent=t;
@@ -217,7 +222,7 @@ home(){const n=new Date(),nx=new Date(n.getFullYear(),n.getMonth()+1,1),D=due(),
  const ending=S.enr.filter(e=>!e.left&&e.plan==='course').map(e=>({e,i:info(e)})).filter(x=>x.i.rem<=2||x.i.rem<=0).sort((a,b)=>a.i.rem-b.i.rem);
  return `<div class="tool"><input type="month" id="hm" value="${hm}"><span class="m">Chọn tháng để xem ai đã đóng, ai chưa</span><button class="b" data-a="tpl">Sửa mẫu tin nhắn nhắc</button></div><div class="hero"><small>Còn phải thu tháng ${hm.slice(5)}/${hm.slice(0,4)}</small><b>${fmt(tot)}</b><small>${D.length} học viên cần đóng tiền</small></div>
  <div class="stats"><div class="st"><span>Đang học</span><b>${act}</b></div><div class="st"><span>Đã thu tháng này</span><b>${fmt(got)}</b></div><div class="st"><span>Đang còn nợ</span><b>${fmt(debts.reduce((s,x)=>s+x.i.debt,0))}</b></div></div>
- <h2>Thu tiền theo từng lớp</h2><div class="scroll"><table><tr><th>Lớp</th><th>Học viên cần thu</th><th class="r">Tổng cần thu</th><th>Đã đóng / Chưa đóng</th></tr>${S.classes.map(c=>{const L=D.filter(x=>x.e.cid===c.id),paid=S.enr.filter(e=>e.cid===c.id&&!e.left&&e.plan!=='trial'&&info(e).debt<=0&&info(e).exp&&[addM(hm+'-01',-1).slice(0,7),hm].includes(info(e).exp.slice(0,7))).length;return `<tr style="background:${bgc(ccol(c))}"><td><b>${esc(c.name)}</b></td><td>${L.length} học viên</td><td class="r"><b>${fmt(L.reduce((a,x)=>a+x.i.debt,0))}</b></td><td>${paid} đã đóng · ${L.length} chưa đóng</td></tr>`}).join('')}</table></div><h2>Chưa đóng tiền trong tháng này và tháng trước</h2>${D.length?`<div class="scroll"><table><tr><th>Học viên</th><th>Gói</th><th>Kỳ mới</th><th class="r">Cần thu</th><th></th></tr>${rows}</table></div>`:'<div class="scroll empty">Chưa có ai đến hạn. Thêm học viên ở tab Học viên.</div>'}
+ <h2>Thu tiền theo từng lớp</h2><div class="scroll"><table><tr><th>Lớp</th><th>Học viên cần thu</th><th class="r">Tổng cần thu</th><th>Đã đóng / Chưa đóng</th></tr>${S.classes.map(c=>{const L=D.filter(x=>x.e.cid===c.id),classPeople=uniqueEnrollments(S.enr.filter(e=>e.cid===c.id&&!e.left&&e.plan!=='trial')),paid=classPeople.filter(e=>info(e).debt<=0).length;return `<tr style="background:${bgc(ccol(c))}"><td><b>${esc(c.name)}</b></td><td>${classPeople.length} học viên</td><td class="r"><b>${fmt(L.reduce((a,x)=>a+x.i.debt,0))}</b></td><td>${paid} đã đóng · ${Math.max(0,classPeople.length-paid)} chưa đóng</td></tr>`}).join('')}</table></div><h2>Chưa đóng tiền trong tháng này và tháng trước</h2>${D.length?`<div class="scroll"><table><tr><th>Học viên</th><th>Gói</th><th>Kỳ mới</th><th class="r">Cần thu</th><th></th></tr>${rows}</table></div>`:'<div class="scroll empty">Chưa có ai đến hạn. Thêm học viên ở tab Học viên.</div>'}
  ${ending.length?`<h2>Nhắc khóa học sắp kết thúc / đã kết thúc</h2><div class="scroll"><table><tr><th>Học viên</th><th>Lớp</th><th>Tiến độ</th><th>Ngày dự kiến kết thúc</th><th>Ghi chú</th></tr>${ending.map(({e,i})=>`<tr><td><b>${esc(e.name)}</b></td><td>${esc(cls(e.cid).name)}</td><td>${i.used}/${i.p.sessions} buổi · còn ${i.rem}</td><td>${vd(i.exp)}</td><td>${esc(e.note||'')}</td></tr>`).join('')}</table></div>`:''}${trialsHtml()}${debts.length?`<h2>Học viên còn nợ</h2><div class="scroll"><table>${debts.map(({e,i})=>`<tr style="background:${bgc(ccol(cls(e.cid)))}"><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div></td><td>${esc(i.p.name)}</td><td class="r"><b>${fmt(i.debt)}</b></td><td><button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button></td></tr>`).join('')}</table></div>`:''}`},
 students(){return `<div class="tool"><input type="search" id="q" placeholder="Tìm theo tên hoặc số điện thoại" value="${esc(q)}"><label class="m"><input type="checkbox" id="sa" ${showAll?'checked':''} style="width:auto"> Hiện cả lịch sử và người đã nghỉ</label><button class="p" data-a="new">Đăng ký học viên</button><button class="b" data-a="imp">Nhập từ Google Sheet</button></div><div id="sl"></div><div id="dl2"></div>`},
 attOld(){const L=S.enr.filter(e=>!e.left).map(e=>({e,i:info(e)})).filter(({e,i})=>i.st!=='bad'||S.att.some(a=>a.eid===e.id&&a.date===adate));
@@ -261,7 +266,7 @@ $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a="tria
 const inCls=(e,d)=>{const x=info(e);return !e.left&&e.start<=d&&!paused(e,d)&&(x.p.months?cnt(e.cid,e.start,addD(d,-1),e)<x.p.sessions:d===e.start)};
 V.att=()=>{const dow=new Date(adate+'T00:00').getDay(),code=dow===0?'8':String(dow+1),sc=c=>String(c.days).split(',').includes(code);
  const cs=[...S.classes].sort((a,b)=>sc(b)-sc(a));
- return `<div class="tool"><input type="date" id="ad" value="${adate}"><span class="m">${dow===0?'Chủ nhật':'Thứ '+(dow+1)}</span></div>`+(cs.length?`<div class="scroll">${cs.map(c=>{const on=S.sess.some(s=>s.cid===c.id&&s.date===adate),n=S.enr.filter(e=>e.cid===c.id&&inCls(e,adate)).length;
+ return `<div class="tool"><input type="date" id="ad" value="${adate}"><span class="m">${dow===0?'Chủ nhật':'Thứ '+(dow+1)}</span></div>`+(cs.length?`<div class="scroll">${cs.map(c=>{const on=S.sess.some(s=>s.cid===c.id&&s.date===adate),n=uniqueEnrollments(S.enr.filter(e=>e.cid===c.id&&inCls(e,adate))).length;
   return `<div class="att"><div><b>${esc(c.name)}</b><div class="m">${esc(dl(c))}${sc(c)?' · lớp có lịch hôm nay':''} · ${n} học viên</div><div class="m">${monthNote(c)}</div></div><div><button class="b" data-a="trial" data-id="${c.id}">Thêm học thử</button><button class="b ${on?'on':''}" data-a="sess" data-id="${c.id}">${on?'Đã dạy':'Đánh dấu có dạy'}</button></div></div>`}).join('')}</div><p class="m">Khi lớp có dạy, mọi học viên còn hạn của lớp đều được tính đã học buổi đó, kể cả bạn nghỉ. Bấm lại để hủy.</p>`:'<div class="scroll empty">Hãy thêm lớp ở tab Lớp học.</div>')};
 $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a="sess"]');if(!b)return;const k=S.sess.findIndex(s=>s.cid===b.dataset.id&&s.date===adate);if(k>=0)S.sess.splice(k,1);else S.sess.push({cid:b.dataset.id,date:adate,n:S.enr.filter(e=>e.cid===b.dataset.id&&inCls(e,adate)).length});save()});
 let tm=iso(new Date(new Date().getFullYear(),new Date().getMonth()-1,1)).slice(0,7);
@@ -286,7 +291,12 @@ const monthNote=c=>{const ym=adate.slice(0,7),[y,m]=ym.split('-').map(Number),ds
  for(let d=1;d<=new Date(y,m,0).getDate();d++)if(held(c.id,iso(new Date(y,m-1,d))))sch++;
  const done=heldIn(ym,c.id).length,df=sch-c.spm;
  return `Tháng ${m}: lịch có ${sch} buổi, khóa ${c.spm} buổi${df>0?' → dư '+df+' buổi (có thể cho nghỉ)':df<0?' → thiếu '+(-df)+' buổi (cần dạy bù)':''} · đã dạy ${done}${excNote(c.id,ym)}`};
-function due(){const prev=addM(hm+'-01',-1).slice(0,7);return S.enr.filter(e=>!e.left&&e.plan!=='trial').map(e=>({e,i:info(e)})).filter(x=>x.i.debt>0&&((x.i.exp&&[prev,hm].includes(x.i.exp.slice(0,7)))||(!x.i.exp&&[prev,hm].includes(x.e.start.slice(0,7))))).sort((a,b)=>(a.i.exp||a.e.start).localeCompare(b.i.exp||b.e.start))}
+function uniqueEnrollments(list){
+ const m=new Map();
+ for(const e of list){const key=e.cid+'|'+String(e.name||'').trim().toLocaleLowerCase('vi')+'|'+String(e.phone||'').replace(/\D/g,'');const old=m.get(key);if(!old||String(e.start)>String(old.start))m.set(key,e)}
+ return [...m.values()];
+}
+function due(){const prev=addM(hm+'-01',-1).slice(0,7);return uniqueEnrollments(S.enr.filter(e=>!e.left&&e.plan!=='trial')).map(e=>({e,i:info(e)})).filter(x=>x.i.debt>0&&((x.i.exp&&[prev,hm].includes(x.i.exp.slice(0,7)))||(!x.i.exp&&[prev,hm].includes(x.e.start.slice(0,7))))).sort((a,b)=>(a.i.exp||a.e.start).localeCompare(b.i.exp||b.e.start))}
 const hidden=e=>{const i=info(e);return e.plan!=='trial'&&i.p.months>0&&i.rem<=0&&!i.debt&&S.enr.some(o=>o.id!==e.id&&o.cid===e.cid&&o.name===e.name&&o.phone===e.phone&&o.start>e.start)};
 function autoRenew(){const n=new Date(),cut=iso(new Date(n.getFullYear(),n.getMonth()+1,7)),old=addD(today(),-45);let ch=false;
  for(const e of S.enr.filter(x=>!x.left&&x.plan!=='trial'&&x.plan!=='single')){const i=info(e);
@@ -298,7 +308,7 @@ function held(cid,s){const x=S.exc.find(e=>e.cid===cid&&e.date===s);if(x)return 
 function cnt(cid,a,b,e){let n=0;for(const d=new Date(a+'T00:00');iso(d)<=b;d.setDate(d.getDate()+1))if(held(cid,iso(d))&&!paused(e,iso(d)))n++;return n}
 function heldIn(ym,cid){const[y,m]=ym.split('-').map(Number),t=today(),L=[];for(let d=1;d<=new Date(y,m,0).getDate();d++){const s=iso(new Date(y,m-1,d));if(s<=t&&held(cid,s))L.push({cid,date:s})}return L}
 V.att=()=>{const dow=new Date(adate+'T00:00').getDay();
- return `<div class="tool"><input type="date" id="ad" value="${adate}"><span class="m">${dow===0?'Chủ nhật':'Thứ '+(dow+1)}</span></div>`+(S.classes.length?`<div class="scroll">${S.classes.map(c=>{const sch=String(c.days).split(',').includes(wc(new Date(adate+'T00:00'))),h=held(c.id,adate),n=S.enr.filter(e=>e.cid===c.id&&inCls(e,adate)).length;
+ return `<div class="tool"><input type="date" id="ad" value="${adate}"><span class="m">${dow===0?'Chủ nhật':'Thứ '+(dow+1)}</span></div>`+(S.classes.length?`<div class="scroll">${S.classes.map(c=>{const sch=String(c.days).split(',').includes(wc(new Date(adate+'T00:00'))),h=held(c.id,adate),n=uniqueEnrollments(S.enr.filter(e=>e.cid===c.id&&inCls(e,adate))).length;
   return `<div class="att" style="background:${bgc(ccol(c))};border-left:8px solid ${esc(ccol(c))}"><div><b>${cd(c.id)}${esc(c.name)}</b> <span class="chip ${h?'ok':sch?'bad':'m'}">${h?'Có dạy':sch?'Nghỉ':'Không có lịch'}</span><div class="m">${esc(dl(c))} · ${n} học viên</div><div class="m">${monthNote(c)}</div></div><div><button class="b" data-a="trial" data-id="${c.id}">Thêm học thử</button><button class="b" data-a="sub" data-id="${c.id}" ${h?'':'hidden'}>${S.sub.some(x=>x.cid===c.id&&x.date===adate)?'Đã đổi giáo viên':'Dạy thay'}</button><button class="b" data-a="exc" data-id="${c.id}">${sch?(h?'Đánh dấu nghỉ':'Bỏ đánh dấu nghỉ'):(h?'Hủy dạy bù':'Dạy bù')}</button></div></div>`}).join('')}</div><p class="m">Lớp có lịch thì mặc định tính là có dạy, bạn chỉ cần đánh dấu những buổi nghỉ. Dạy bù ngày khác thì chọn ngày đó rồi bấm Dạy bù.</p>`:'<div class="scroll empty">Hãy thêm lớp ở tab Lớp học.</div>')};
 $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a="exc"]');if(!b)return;const id=b.dataset.id,k=S.exc.findIndex(x=>x.cid===id&&x.date===adate);if(k>=0){const x=S.exc[k];S.exc.splice(k,1);if(x.mk)S.exc=S.exc.filter(y=>!(y.cid===id&&y.date===x.mk&&y.of===adate));save()}else if(held(id,adate))offForm(id,adate);else{S.exc.push({cid:id,date:adate,t:'extra'});save()}});
 const PAL=['#e11d74','#2563eb','#16a34a','#f59e0b','#7c3aed','#0891b2','#ea580c','#db2777'];
@@ -315,24 +325,31 @@ function applyTheme(){const T=Object.assign({},TD,S.cfg.theme),r=document.docume
 function themeForm(){const T=Object.assign({},TD,S.cfg.theme);
  openForm('Tùy chỉnh giao diện',[{k:'sname',l:'Tên studio',v:S.cfg.name||''},{k:'ac',l:'Màu chủ đạo',t:'color',v:T.ac},{k:'mode',l:'Chế độ',t:'select',o:[['auto','Theo thiết bị'],['light','Sáng'],['dark','Tối']],v:T.mode},{k:'bg',l:'Màu nền (chế độ sáng)',t:'select',o:[['hong','Hồng nhạt'],['trang','Trắng'],['xanh','Xanh nhạt'],['vang','Vàng kem'],['tim','Tím nhạt']],v:T.bg}],d=>{S.cfg.theme={ac:d.ac,mode:d.mode,bg:d.bg};S.cfg.name=d.sname.trim();save()})}
 $('#th').onclick=themeForm;
-function rows(){const k=q.trim().toLowerCase();
- const L=S.enr.filter(e=>(showAll||!e.left&&!hidden(e))&&(!k||e.name.toLowerCase().includes(k)||e.phone.includes(k))).sort((a,b)=>a.start<b.start?1:-1);
- if(!L.length)return '<div class="scroll empty">Chưa có học viên nào. Bấm “Đăng ký học viên” để bắt đầu.</div>';
- return `<div class="scroll"><table><tr><th>Học viên</th><th>Ghi chú</th><th>Gói và thời hạn</th><th>Số buổi</th><th>Học phí</th><th>Tình trạng</th><th></th></tr>${L.map(e=>{const i=info(e);
- return `<tr><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div></td><td>${esc(e.note||'')} <button class="b" data-a="edit" data-id="${e.id}">Sửa</button></td><td>${cd(e.cid)}${esc(i.p.name)}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' dự kiến xong ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td></tr>`}).join('')}</table></div>`}
-const bgc=col=>`color-mix(in srgb,${esc(col)} 24%,var(--sf))`;
-const fg=c=>{if(!/^#[0-9a-f]{6}$/i.test(c))return '#fff';const n=parseInt(c.slice(1),16),r=n>>16,g=n>>8&255,b=n&255;return (r*299+g*587+b*114)/1000>150?'#2a1f3d':'#fff'};
 function rows(){
- const k=q.trim().toLowerCase();
- const active=e=>showAll||!e.left&&!hidden(e);
- const L=S.enr.filter(e=>active(e)&&(studentClass==='all'||e.cid===studentClass)&&(!k||e.name.toLowerCase().includes(k)||(e.phone||'').includes(k)));
- const ids=[...S.classes.map(c=>c.id),...new Set(L.map(e=>e.cid).filter(id=>!S.classes.some(c=>c.id===id)))];
- const counts=ids.map(id=>({id,n:S.enr.filter(e=>active(e)&&e.cid===id).length}));
- const selector=`<div class="class-picker"><button class="${studentClass==='all'?'on':''}" data-a="classfilter" data-id="all">Tất cả lớp <small>${counts.reduce((a,x)=>a+x.n,0)}</small></button>${counts.filter(x=>x.n||S.classes.some(c=>c.id===x.id)).map(x=>`<button class="${studentClass===x.id?'on':''}" data-a="classfilter" data-id="${x.id}">${esc(cls(x.id).name)} <small>${x.n}</small></button>`).join('')}</div>`;
- if(!L.length)return selector+'<div class="scroll empty">Lớp này chưa có học viên phù hợp.</div>';
- const G=ids.map(id=>({id,L:L.filter(e=>e.cid===id).sort((a,b)=>a.name.localeCompare(b.name,'vi')||(a.start<b.start?1:-1))})).filter(g=>g.L.length);
- return selector+G.map(g=>`<section class="class-section"><h3>${esc(cls(g.id).name)} <span class="m">· ${g.L.length} lượt đăng ký</span></h3><div class="scroll"><table><tr><th>Học viên</th><th>Khóa học</th><th>Tiến độ</th><th>Học phí</th><th>Tình trạng</th><th>Thao tác</th><th class="note-col">Ghi chú</th></tr>${g.L.map(e=>{const i=info(e);
- return `<tr><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone||'')}</div>${e.parent?`<div class="m">PH: ${esc(e.parent)}</div>`:''}</td><td>${esc(PL[e.plan]||'')}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' · kết thúc ':' · dự kiến ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td><td class="note-col"><span class="note-preview">${esc(e.note||'')}</span><button class="note-edit" data-a="editnote" data-id="${e.id}" title="Sửa ghi chú">✎</button></td></tr>`}).join('')}</table></div></section>`).join('');
+ const norm=e=>(String(e.name||'').trim().toLocaleLowerCase('vi')+'|'+String(e.phone||'').replace(/\D/g,''));
+ const active=e=>showAll||(!e.left&&!hidden(e));
+ let L=S.enr.filter(e=>active(e));
+ // Show one current enrollment per student within a class; keep different classes separate.
+ const latest=new Map();
+ for(const e of L){const key=e.cid+'|'+norm(e),old=latest.get(key);if(!old||String(e.start)>String(old.start))latest.set(key,e)}
+ L=[...latest.values()];
+ if(studentClass!=='all')L=L.filter(e=>e.cid===studentClass);
+ if(studentDay!=='all')L=L.filter(e=>String(cls(e.cid).days||'').split(',').map(x=>x.trim()).includes(studentDay));
+ if(studentPayment!=='all')L=L.filter(e=>studentPayment==='unpaid'?info(e).debt>0:info(e).debt<=0);
+ if(studentPlan!=='all')L=L.filter(e=>e.plan===studentPlan);
+ const k=q.trim().toLocaleLowerCase('vi');
+ if(k)L=L.filter(e=>String(e.name||'').toLocaleLowerCase('vi').includes(k)||String(e.phone||'').includes(k));
+ const countFor=id=>L.filter(e=>e.cid===id).length;
+ const selector=`<div class="filter-panel">
+ <label>Lớp<select id="studentClass"><option value="all">Tất cả lớp</option>${S.classes.map(c=>`<option value="${c.id}" ${studentClass===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+ <label>Ngày học<select id="studentDay"><option value="all">Tất cả thứ</option>${[['2','Thứ 2'],['3','Thứ 3'],['4','Thứ 4'],['5','Thứ 5'],['6','Thứ 6'],['7','Thứ 7'],['8','Chủ nhật']].map(([v,n])=>`<option value="${v}" ${studentDay===v?'selected':''}>${n}</option>`).join('')}</select></label>
+ <label>Thanh toán<select id="studentPayment"><option value="all">Tất cả tình trạng</option><option value="unpaid" ${studentPayment==='unpaid'?'selected':''}>Chưa đóng / còn nợ</option><option value="paid" ${studentPayment==='paid'?'selected':''}>Đã đóng đủ</option></select></label>
+ <label>Gói học<select id="studentPlan"><option value="all">Tất cả gói</option>${Object.entries(PL).map(([v,n])=>`<option value="${v}" ${studentPlan===v?'selected':''}>${n}</option>`).join('')}</select></label>
+ <div class="filter-total">${L.length} học viên</div></div>`;
+ if(!L.length)return selector+'<div class="scroll empty">Không có học viên phù hợp với bộ lọc.</div>';
+ const ids=[...new Set(L.map(e=>e.cid))],G=ids.map(id=>({id,L:L.filter(e=>e.cid===id).sort((a,b)=>a.name.localeCompare(b.name,'vi'))}));
+ return selector+G.map(g=>`<section class="class-section"><h3>${esc(cls(g.id).name)} <span class="m">· ${countFor(g.id)} học viên</span></h3><div class="scroll"><table><tr><th>Học viên</th><th>Gói học</th><th>Ngày học</th><th>Tiến độ</th><th>Học phí</th><th>Tình trạng</th><th>Thao tác</th><th class="note-col">Ghi chú</th></tr>${g.L.map(e=>{const i=info(e),c=cls(e.cid);
+ return `<tr><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone||'')}</div></td><td>${esc(PL[e.plan]||'')}</td><td>${esc(dl(c))}</td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Còn ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td><td class="note-col"><span class="note-preview">${esc(e.note||'')}</span><button class="note-edit" data-a="editnote" data-id="${e.id}" title="Sửa ghi chú">✎</button></td></tr>`}).join('')}</table></div></section>`).join('');
 }
 let rm=today().slice(0,7);
 const paused=(e,s)=>!!e&&(e.pause||[]).some(p=>s>=p.from&&s<=p.to);
@@ -457,7 +474,13 @@ $('#app').addEventListener('input',e=>{
  if(e.target.id==='q'){q=e.target.value;$('#sl').innerHTML=rows()}
  if(e.target.id==='ad'&&e.target.value){adate=e.target.value;render()}
  if(e.target.id==='pm'&&e.target.value){pm=e.target.value;render()}});
-$('#app').addEventListener('change',e=>{if(e.target.id==='sa'){showAll=e.target.checked;$('#sl').innerHTML=rows()}});
+$('#app').addEventListener('change',e=>{
+ if(e.target.id==='sa'){showAll=e.target.checked;$('#sl').innerHTML=rows()}
+ if(e.target.id==='studentClass'){studentClass=e.target.value;$('#sl').innerHTML=rows()}
+ if(e.target.id==='studentDay'){studentDay=e.target.value;$('#sl').innerHTML=rows()}
+ if(e.target.id==='studentPayment'){studentPayment=e.target.value;$('#sl').innerHTML=rows()}
+ if(e.target.id==='studentPlan'){studentPlan=e.target.value;$('#sl').innerHTML=rows()}
+});
 $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(!b)return;
  const a=b.dataset.a,id=b.dataset.id,e=S.enr.find(x=>x.id===id);
  if(a==='classfilter'){studentClass=id;$('#sl').innerHTML=rows();return}
@@ -466,7 +489,7 @@ $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if
  else if(a==='renew'){const i=info(e);enrol({name:e.name,phone:e.phone,cid:e.cid,plan:e.plan==='trial'?'m1':e.plan,start:nextStart(e,i)})}
  else if(a==='pay')payForm(id);
  else if(a==='left'){const on=!e.left,same=o=>o.cid===e.cid&&o.name===e.name&&o.phone===e.phone;S.enr=S.enr.filter(o=>!(on&&o.id!==e.id&&same(o)&&o.start>today()&&!info(o).paid));S.enr.forEach(o=>{if(same(o)&&(on?(o.start<=today()||o.id===e.id):o.id===e.id))o.left=on});save()}
- else if(a==='del'&&e)ask('Xóa lượt đăng ký','Chỉ xóa lượt đăng ký '+e.name+' trong '+cls(e.cid).name+'? Những đăng ký khác của học viên này vẫn được giữ nguyên.',()=>{if(!S.enr.some(x=>x.id===id))return;S.enr=S.enr.filter(x=>x.id!==id);S.pay=S.pay.filter(x=>x.eid!==id);S.att=S.att.filter(x=>x.eid!==id);save()});
+ else if(a==='del'&&e){const targetId=e.id,targetName=e.name,targetClass=cls(e.cid).name;ask('Xóa học viên khỏi khóa này','Xóa '+targetName+' khỏi '+targetClass+'? Các lớp khác của học viên này vẫn được giữ nguyên.',()=>{const exists=S.enr.some(x=>x.id===targetId);if(!exists){sync('Không tìm thấy lượt đăng ký cần xóa.');return}S.enr=S.enr.filter(x=>x.id!==targetId);S.pay=S.pay.filter(x=>x.eid!==targetId);S.att=S.att.filter(x=>x.eid!==targetId);save();sync('Đã xóa học viên khỏi khóa '+targetClass)})}
  else if(a==='att'){const k=S.att.findIndex(x=>x.eid===id&&x.date===adate);if(k>=0)S.att.splice(k,1);else S.att.push({eid:id,date:adate});save()}
  else if(a==='delpay')ask('Xóa khoản thu','Xóa khoản thu này?',()=>{S.pay=S.pay.filter(x=>x.id!==id);save()});
  else if(a==='newpk')pkForm();
