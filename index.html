@@ -70,15 +70,28 @@ textarea{width:100%;font:12px monospace;background:var(--sf);color:var(--ink);bo
 </style>
 </head>
 <body>
-<header><h1 id="h1">Quản lý studio nhảy</h1><span><button class="b" id="th">Giao diện</button> <span id="sync"></span></span></header>
+<div id="authGate" style="position:fixed;inset:0;z-index:9999;background:var(--bg);display:grid;place-items:center;padding:20px">
+  <form id="loginForm" style="width:min(420px,100%);background:var(--sf);border:1px solid var(--line);border-radius:16px;padding:24px;box-shadow:0 8px 30px #0001">
+    <h2 style="margin:0 0 8px">Đăng nhập studio</h2>
+    <p class="m" style="margin:0 0 18px">Sử dụng tài khoản riêng do quản trị viên cấp.</p>
+    <label style="display:block;margin:10px 0">Email<input id="loginEmail" type="email" autocomplete="username" required></label>
+    <label style="display:block;margin:10px 0">Mật khẩu<input id="loginPassword" type="password" autocomplete="current-password" required></label>
+    <button class="p" id="loginButton" type="submit" style="width:100%;margin-top:10px">Đăng nhập</button>
+    <p id="authMessage" class="m" role="status" style="margin:12px 0 0"></p>
+  </form>
+</div>
+<header><h1 id="h1">Quản lý studio nhảy</h1><span><button class="b" id="th">Giao diện</button> <button class="b" id="signOutBtn">Đăng xuất</button> <span id="sync"></span></span></header>
 <nav>
 <button data-v="home">Tổng quan</button><button data-v="students">Học viên</button><button data-v="cal">Lịch học</button><button data-v="att">Điểm danh</button><button data-v="pay">Thanh toán</button><button data-v="pk">Lớp học</button><button data-v="tc">Giáo viên</button><button data-v="ot">Báo cáo</button>
 </nav>
 <main id="app"></main>
-<footer class="m" style="text-align:center;padding:0 16px 30px">Phiên bản web: 05/12/2026, bản 9 · danh sách học viên theo lớp</footer>
+<footer class="m" style="text-align:center;padding:0 16px 30px">Phiên bản web: 05/12/2026, bản 9 · danh sách theo lớp + Supabase đồng bộ</footer>
 <datalist id="names"></datalist><div id="rmd"></div>
 <dialog id="dlg"><form id="f"><h3 id="dt"></h3><div id="fb"></div><div class="acts"><button type="button" class="g" id="cx">Hủy</button><button class="p" id="ok">Lưu</button></div></form></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+const SUPABASE_URL = "https://xuowokwozwwbcpakspkk.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_O0AgaF-7GjWsJusrXqxriQ_EqrKwWWF";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
@@ -88,10 +101,67 @@ const vd=s=>s?s.split('-').reverse().join('/'):'';
 const fmt=n=>Math.round(n).toLocaleString('vi-VN')+'đ';
 function addM(s,m){const[y,mo,d]=s.split('-').map(Number);const t=new Date(y,mo-1+m,d);if(t.getDate()!==d)t.setDate(0);return iso(t)}
 const def=()=>({classes:[{id:'a',name:'Lớp 2-4-6',days:'2,4,6',time:'19:00',price:900000,spm:12,single:150000,trial:100000},{id:'b',name:'Lớp 3-5',days:'3,5',time:'19:00',price:700000,spm:8,single:150000,trial:100000},{id:'c',name:'Lớp T7-CN',days:'7,8',time:'09:00',price:700000,spm:8,single:150000,trial:100000}],cfg:{combo:20},enr:[],att:[],sess:[],exc:[],hol:[],cost:[],sub:[],assign:[],adj:[],teachers:[],pay:[]});
-let S=def(),ref=null,view='home',q='',showAll=false,adate=today(),pm=today().slice(0,7);
+let S=def(),view='home',q='',showAll=false,adate=today(),pm=today().slice(0,7);
+let supabaseClient=null,currentUser=null,currentStudioId=null,cloudVersion=0;
+let cloudBusy=false,cloudQueued=false,applyingRemote=false,realtimeChannel=null;
 const sync=t=>$('#sync').textContent=t;
-function save(){autoRenew();try{localStorage.setItem('studio',JSON.stringify(S))}catch(e){}
- try{if(ref)ref.set(JSON.parse(JSON.stringify(S))).catch(()=>sync('Chưa lưu được lên máy chủ'))}catch(x){sync('Chưa lưu được lên máy chủ')}render()}
+function save(){
+ autoRenew();
+ try{localStorage.setItem('studio',JSON.stringify(S))}catch(e){}
+ render();
+ if(!supabaseClient||!currentStudioId||applyingRemote)return;
+ cloudQueued=true;
+ persistCloud();
+}
+async function persistCloud(){
+ if(cloudBusy||!cloudQueued||!supabaseClient||!currentStudioId)return;
+ cloudBusy=true;cloudQueued=false;
+ const snapshot=JSON.parse(JSON.stringify(S)),expected=cloudVersion;
+ try{
+  const {data,error}=await supabaseClient.from('studio_state')
+   .update({data:snapshot,version:expected+1,updated_at:new Date().toISOString(),updated_by:currentUser.id})
+   .eq('studio_id',currentStudioId).eq('version',expected).select('version').maybeSingle();
+  if(error)throw error;
+  if(!data){
+   sync('Có thay đổi từ máy kia. Đang tải dữ liệu mới để tránh ghi đè.');
+   await loadCloudState(true);
+  }else{
+   cloudVersion=Number(data.version)||expected+1;
+   sync('Đã đồng bộ · phiên bản '+cloudVersion);
+  }
+ }catch(err){
+  console.error('Supabase save error:',err);
+  sync('Chưa đồng bộ được. Kiểm tra kết nối Supabase.');
+ }finally{
+  cloudBusy=false;
+  if(cloudQueued)persistCloud();
+ }
+}
+async function loadCloudState(fromConflict=false){
+ const {data,error}=await supabaseClient.from('studio_state')
+  .select('data,version').eq('studio_id',currentStudioId).maybeSingle();
+ if(error)throw error;
+ if(data){
+  applyingRemote=true;
+  S=Object.assign(def(),data.data||{});
+  cloudVersion=Number(data.version)||1;
+  try{localStorage.setItem('studio',JSON.stringify(S))}catch(e){}
+  applyingRemote=false;render();
+  if(fromConflict)sync('Đã tải dữ liệu mới nhất từ máy kia. Vui lòng kiểm tra thao tác vừa thực hiện.');
+ }else{
+  let initial=def();
+  try{const old=localStorage.getItem('studio');if(old)initial=Object.assign(def(),JSON.parse(old))}catch(e){}
+  S=initial;
+  const {data:created,error:insertError}=await supabaseClient.from('studio_state')
+   .insert({studio_id:currentStudioId,data:initial,version:1,updated_by:currentUser.id})
+   .select('version').single();
+  if(insertError)throw insertError;
+  cloudVersion=Number(created.version)||1;
+  try{localStorage.setItem('studio',JSON.stringify(S))}catch(e){}
+  render();sync('Đã tạo dữ liệu studio trên máy chủ');
+ }
+}
+
 const cls=id=>S.classes.find(c=>c.id===id)||{name:'(lớp đã xóa)',days:'',price:0,spm:0,single:0,trial:0};
 const PL={m1:'1 tháng',m3:'Combo 3 tháng',single:'Học lẻ',trial:'Học thử'};
 const endT=(t,m)=>{const[h,n]=t.split(':').map(Number),x=h*60+n+m;return String(Math.floor(x/60)%24).padStart(2,'0')+':'+String(x%60).padStart(2,'0')};
@@ -488,13 +558,73 @@ $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if
  else if(a==='newpk')pkForm();
  else if(a==='editpk')pkForm(id);
  else if(a==='delpk')ask('Xóa lớp','Xóa lớp '+cls(id).name+'? Học viên của lớp này sẽ hiện là “lớp đã xóa”.',()=>{S.classes=S.classes.filter(x=>x.id!==id);save()})});
-try{const l=localStorage.getItem('studio');if(l)S=Object.assign(def(),JSON.parse(l))}catch(e){}
-render();
-(async()=>{try{const c=window.claude&&await window.claude.use('db');
- if(!c){sync('Đang lưu trên trình duyệt này');return}
- ref=c.doc('studio/state');let first=true;
- ref.onSnapshot(s=>{if(s.exists)S=Object.assign(def(),JSON.parse(JSON.stringify(s.data())));else if(first)ref.set(S);first=false;sync('Đã lưu và đồng bộ');autoRenew()?save():render()},()=>sync('Đang lưu trên trình duyệt này'))
-}catch(e){sync('Đang lưu trên trình duyệt này')}})();
+function showAuth(message=''){
+ $('#authGate').style.display='grid';
+ $('#authMessage').textContent=message;
+}
+function hideAuth(){$('#authGate').style.display='none'}
+async function startRealtime(){
+ if(realtimeChannel)await supabaseClient.removeChannel(realtimeChannel);
+ realtimeChannel=supabaseClient.channel('studio-state-'+currentStudioId)
+  .on('postgres_changes',{event:'UPDATE',schema:'public',table:'studio_state',filter:'studio_id=eq.'+currentStudioId},payload=>{
+   const incoming=payload.new;
+   if(!incoming||Number(incoming.version)<=cloudVersion)return;
+   if(cloudBusy||cloudQueued){sync('Máy kia vừa cập nhật. Đang kiểm tra phiên bản…');return}
+   applyingRemote=true;
+   S=Object.assign(def(),incoming.data||{});
+   cloudVersion=Number(incoming.version)||cloudVersion;
+   try{localStorage.setItem('studio',JSON.stringify(S))}catch(e){}
+   applyingRemote=false;render();sync('Đã nhận cập nhật từ máy kia');
+  }).subscribe();
+}
+async function bootAfterLogin(){
+ const {data:{user},error:authError}=await supabaseClient.auth.getUser();
+ if(authError||!user){showAuth('Vui lòng đăng nhập bằng email và mật khẩu.');return}
+ currentUser=user;
+ const {data:profile,error:profileError}=await supabaseClient.from('profiles')
+  .select('studio_id,full_name,role,active').eq('id',user.id).single();
+ if(profileError||!profile||!profile.active){
+  await supabaseClient.auth.signOut();
+  showAuth('Tài khoản chưa được gán vào studio hoặc đang bị khóa. Hãy kiểm tra bảng profiles.');
+  return;
+ }
+ currentStudioId=profile.studio_id;
+ hideAuth();sync('Đang tải dữ liệu studio…');
+ try{
+  await loadCloudState();
+  await startRealtime();
+  if(autoRenew())save();
+  render();sync('Đã kết nối và đồng bộ Supabase');
+ }catch(err){
+  console.error('Supabase boot error:',err);
+  sync('Không tải được dữ liệu. Kiểm tra bảng studio_state và quyền truy cập.');
+ }
+}
+$('#loginForm').addEventListener('submit',async ev=>{
+ ev.preventDefault();
+ const btn=$('#loginButton');btn.disabled=true;btn.textContent='Đang đăng nhập…';
+ $('#authMessage').textContent='';
+ try{
+  const {error}=await supabaseClient.auth.signInWithPassword({email:$('#loginEmail').value.trim(),password:$('#loginPassword').value});
+  if(error)throw error;
+  await bootAfterLogin();
+ }catch(err){$('#authMessage').textContent=err.message||'Đăng nhập không thành công.'}
+ finally{btn.disabled=false;btn.textContent='Đăng nhập'}
+});
+$('#signOutBtn').onclick=async()=>{
+ if(realtimeChannel)await supabaseClient.removeChannel(realtimeChannel);
+ await supabaseClient.auth.signOut();currentUser=null;currentStudioId=null;showAuth('Bạn đã đăng xuất.');
+};
+(async()=>{
+ try{
+  if(!window.supabase){showAuth('Không tải được thư viện Supabase. Kiểm tra kết nối Internet.');return}
+  supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  await bootAfterLogin();
+  supabaseClient.auth.onAuthStateChange((event,session)=>{
+   if(event==='SIGNED_OUT'||!session){currentUser=null;currentStudioId=null;showAuth('Phiên đăng nhập đã kết thúc.')}
+  });
+ }catch(err){console.error(err);showAuth('Không khởi tạo được Supabase: '+(err.message||''))}
+})();
 </script>
 </body>
 </html>
