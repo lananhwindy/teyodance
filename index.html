@@ -82,7 +82,7 @@ textarea{width:100%;font:12px monospace;background:var(--sf);color:var(--ink);bo
 </div>
 <header><h1 id="h1">Quản lý studio nhảy</h1><span><button class="b" id="th">Giao diện</button> <button class="b" id="signOutBtn">Đăng xuất</button> <span id="sync"></span></span></header>
 <nav>
-<button data-v="home">Tổng quan</button><button data-v="students">Học viên</button><button data-v="tr">Học thử</button><button data-v="cal">Lịch học</button><button data-v="att">Điểm danh</button><button data-v="pay">Thanh toán</button><button data-v="pk">Lớp học</button><button data-v="tc">Giáo viên</button><button data-v="ot">Báo cáo</button>
+<button data-v="home">Tổng quan</button><button data-v="students">Học viên</button><button data-v="tr">Học thử</button><button data-v="book">Đăng ký phòng tập</button><button data-v="cal">Lịch học</button><button data-v="att">Điểm danh</button><button data-v="pay">Thanh toán</button><button data-v="pk">Lớp học</button><button data-v="tc">Giáo viên</button><button data-v="ot">Báo cáo</button>
 </nav>
 <main id="app"></main>
 <footer class="m" style="text-align:center;padding:0 16px 30px">Phiên bản web: 05/12/2026, bản 9 · danh sách theo lớp + Supabase đồng bộ</footer>
@@ -103,7 +103,7 @@ function addM(s,m){const[y,mo,d]=s.split('-').map(Number);const t=new Date(y,mo-
 const def=()=>({classes:[{id:'a',name:'Lớp 2-4-6',days:'2,4,6',time:'19:00',price:900000,spm:12,single:150000,trial:100000},{id:'b',name:'Lớp 3-5',days:'3,5',time:'19:00',price:700000,spm:8,single:150000,trial:100000},{id:'c',name:'Lớp T7-CN',days:'7,8',time:'09:00',price:700000,spm:8,single:150000,trial:100000}],cfg:{combo:20},enr:[],att:[],sess:[],exc:[],hol:[],cost:[],sub:[],assign:[],adj:[],teachers:[],pay:[],book:[]});
 let S=def(),view='home',q='',showAll=false,adate=today(),pm=today().slice(0,7);
 let supabaseClient=null,currentUser=null,currentStudioId=null,currentRole='admin',cloudVersion=0;
-const MANAGER_VIEWS=['tr'];
+const MANAGER_VIEWS=['tr','book'];
 function isManager(){return String(currentRole||'').trim().toLowerCase()==='manager'}
 function allowedView(v){return !isManager()||MANAGER_VIEWS.includes(v)}
 function setupRoleNav(){
@@ -609,6 +609,7 @@ ${L.length?`<div class="scroll" style="margin-top:12px"><table><tr><th>Ngày</th
  return `<tr style="${b.cancel?'opacity:.55':''}"><td>${vd(b.date)} <span class="m">${dow(b.date)}</span></td><td>${esc(b.from)}-${esc(b.to)}</td><td>${esc(b.room)}</td><td><b>${esc(b.name)}</b><div class="m">${esc(b.phone)}</div></td><td>${fmt(b.fee)}<div>${b.fee<=0?'<span class="chip ok">Miễn phí</span>':p>=b.fee?'<span class="chip ok">Đã thu</span>':p>0?'<span class="chip warn">Thu '+fmt(p)+'</span>':'<span class="chip bad">Chưa thu</span>'}</div></td><td>${b.cancel?'<span class="chip bad">Đã hủy</span>':b.date<t?'<span class="chip ok">Đã diễn ra</span>':b.date===t?'<span class="chip warn">Hôm nay</span>':'<span class="chip ok">Sắp tới</span>'}${w.map(x=>'<div class="m" style="color:var(--bad)">Trùng lịch: '+esc(x)+'</div>').join('')}</td><td>${!b.cancel&&p<b.fee?`<button class="b" data-a="paybk" data-id="${b.id}">Thu tiền</button>`:''}<button class="b" data-a="editbk" data-id="${b.id}">Sửa</button><button class="b" data-a="${b.cancel?'reopenbk':'cancelbk'}" data-id="${b.id}">${b.cancel?'Mở lại':'Hủy'}</button><button class="b" data-a="delbk" data-id="${b.id}">Xóa</button></td><td><div class="note${b.note?' has':''}" data-a="editbk" data-id="${b.id}">${b.note?esc(b.note):'<span class="m">+ ghi chú</span>'}</div></td></tr>`}).join('')}</table></div>`:'<div class="scroll empty" style="margin-top:12px">Tháng này chưa có ai đăng ký phòng tập.</div>'}`}
 const trialView=V.tr;
 V.tr=()=>trialView();
+V.book=()=>roomView();
 $('#app').addEventListener('input',e=>{if(e.target.id==='bm'&&e.target.value){bm=e.target.value;render()}});
 $('#app').addEventListener('change',e=>{if(e.target.dataset.bf){bRoom=e.target.value;render()}});
 $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,id=b.dataset.id,k=(S.book||[]).find(x=>x.id===id);
