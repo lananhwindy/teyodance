@@ -102,7 +102,15 @@ const fmt=n=>Math.round(n).toLocaleString('vi-VN')+'đ';
 function addM(s,m){const[y,mo,d]=s.split('-').map(Number);const t=new Date(y,mo-1+m,d);if(t.getDate()!==d)t.setDate(0);return iso(t)}
 const def=()=>({classes:[{id:'a',name:'Lớp 2-4-6',days:'2,4,6',time:'19:00',price:900000,spm:12,single:150000,trial:100000},{id:'b',name:'Lớp 3-5',days:'3,5',time:'19:00',price:700000,spm:8,single:150000,trial:100000},{id:'c',name:'Lớp T7-CN',days:'7,8',time:'09:00',price:700000,spm:8,single:150000,trial:100000}],cfg:{combo:20},enr:[],att:[],sess:[],exc:[],hol:[],cost:[],sub:[],assign:[],adj:[],teachers:[],pay:[],book:[]});
 let S=def(),view='home',q='',showAll=false,adate=today(),pm=today().slice(0,7);
-let supabaseClient=null,currentUser=null,currentStudioId=null,cloudVersion=0;
+let supabaseClient=null,currentUser=null,currentStudioId=null,currentRole='admin',cloudVersion=0;
+const MANAGER_VIEWS=['students','tr','pk'];
+function isManager(){return String(currentRole||'').trim().toLowerCase()==='manager'}
+function allowedView(v){return !isManager()||MANAGER_VIEWS.includes(v)}
+function setupRoleNav(){
+ document.querySelectorAll('nav button').forEach(b=>{b.hidden=!allowedView(b.dataset.v)});
+ if(isManager()&&!allowedView(view))view='students';
+ const h=$('#h1'); if(h)h.textContent=isManager()?'Quản lý studio · Quản lý':'Quản lý studio nhảy';
+}
 let cloudBusy=false,cloudQueued=false,applyingRemote=false,realtimeChannel=null;
 const sync=t=>$('#sync').textContent=t;
 function save(){
@@ -597,12 +605,12 @@ $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if
  else if(a==='reopenbk'&&k){k.cancel=false;save()}
  else if(a==='delbk'&&k)ask('Xóa đăng ký phòng','Xóa lượt đăng ký của '+k.name+'?',()=>{S.book=S.book.filter(x=>x.id!==id);save()})});
 
-function render(){applyTheme();drawRemind();
+function render(){if(!allowedView(view))view=isManager()?'students':'home';setupRoleNav();applyTheme();drawRemind();
  $('#names').innerHTML=[...new Set(S.enr.map(e=>e.name))].map(n=>`<option value="${esc(n)}">`).join('');
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
  $('#app').innerHTML=V[view]();
  if(view==='students'){$('#sl').innerHTML=rows()}}
-document.querySelector('nav').onclick=e=>{const v=e.target.dataset.v;if(v){view=v;render()}};
+document.querySelector('nav').onclick=e=>{const v=e.target.dataset.v;if(v&&allowedView(v)){view=v;render()}};
 $('#app').addEventListener('input',e=>{
  if(e.target.id==='q'){q=e.target.value;$('#sl').innerHTML=rows()}
  if(e.target.id==='ad'&&e.target.value){adate=e.target.value;render()}
@@ -651,7 +659,13 @@ async function bootAfterLogin(){
   return;
  }
  currentStudioId=profile.studio_id;
- hideAuth();sync('Đang tải dữ liệu studio…');
+ currentRole=String(profile.role||'').trim().toLowerCase();
+ if(!['admin','manager'].includes(currentRole)){
+  await supabaseClient.auth.signOut();currentUser=null;currentStudioId=null;
+  showAuth('Vai trò tài khoản chưa hợp lệ. Vui lòng kiểm tra profiles.role (admin hoặc manager).');return;
+ }
+ view=isManager()?'students':'home';
+ hideAuth();setupRoleNav();sync('Đang tải dữ liệu studio…');
  try{
   await loadCloudState();
   await startRealtime();
@@ -675,7 +689,7 @@ $('#loginForm').addEventListener('submit',async ev=>{
 });
 $('#signOutBtn').onclick=async()=>{
  if(realtimeChannel)await supabaseClient.removeChannel(realtimeChannel);
- await supabaseClient.auth.signOut();currentUser=null;currentStudioId=null;showAuth('Bạn đã đăng xuất.');
+ await supabaseClient.auth.signOut();currentUser=null;currentStudioId=null;currentRole='admin';view='home';setupRoleNav();showAuth('Bạn đã đăng xuất.');
 };
 (async()=>{
  try{
@@ -683,7 +697,7 @@ $('#signOutBtn').onclick=async()=>{
   supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
   await bootAfterLogin();
   supabaseClient.auth.onAuthStateChange((event,session)=>{
-   if(event==='SIGNED_OUT'||!session){currentUser=null;currentStudioId=null;showAuth('Phiên đăng nhập đã kết thúc.')}
+   if(event==='SIGNED_OUT'||!session){currentUser=null;currentStudioId=null;currentRole='admin';view='home';setupRoleNav();showAuth('Phiên đăng nhập đã kết thúc.')}
   });
  }catch(err){console.error(err);showAuth('Không khởi tạo được Supabase: '+(err.message||''))}
 })();
