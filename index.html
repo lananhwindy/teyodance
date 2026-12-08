@@ -398,7 +398,8 @@ function parseTable(t){const tab=t.includes('\t'),R=[];let r=[],c='',q=false;
   else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);c='';if(r.some(x=>x.trim()))R.push(r);r=[]}
   else c+=ch}
  r.push(c);if(r.some(x=>x.trim()))R.push(r);return R}
-function importRows(R){const H=R[0].map(nz),hasH=H.includes('sdt')||H.includes('ten'),ix=(f,d)=>{if(!hasH)return d;return H.findIndex(f)};
+async function importRows(R){const H=R[0].map(nz),hasH=H.includes('sdt')||H.includes('ten'),ix=(f,d)=>{if(!hasH)return d;return H.findIndex(f)};
+ const pendingPayments=[];
  const I={ten:ix(h=>h==='ten',0),sdt:ix(h=>h==='sdt',1),lop:ix(h=>h==='lop',2),thang:ix(h=>h==='thang',3),tth:ix(h=>h.includes('trang thai hoc'),4),goc:ix(h=>h.includes('hoc phi goc'),5),dh:ix(h=>h.includes('dung han'),6),c3:ix(h=>h.includes('3 thang'),7),note:ix(h=>h==='note',8),dong:ix(h=>h.includes('ngay dong'),9),bd:ix(h=>h.includes('bat dau'),10),tt:ix(h=>h==='trang thai',12)};
  let n=0;
  (hasH?R.slice(1):R).forEach(r=>{const g=k=>I[k]<0?'':String(r[I[k]]||'').trim(),name=g('ten');if(!name)return;
@@ -411,12 +412,13 @@ function importRows(R){const H=R[0].map(nz),hasH=H.includes('sdt')||H.includes('
    start=pd(g('bd'))||nextSched(cl.id,(pm4(g('thang'))||today().slice(0,7))+'-01'),phone=g('sdt');
   if(S.enr.some(o=>o.name===name&&o.phone===phone&&o.cid===cl.id&&o.start===start))return;
   const e={id:uid(),name,phone,cid:cl.id,plan,start,price,note,left:nz(g('tth')).includes('nghi'),src:'',parent:''};S.enr.push(e);n++;
-  if(price>0&&(nz(g('tt'))==='roi'||pd(g('dong'))))S.pay.push({id:uid(),eid:e.id,date:pd(g('dong'))||start,amt:price,m:'CK'})});
+  if(price>0&&(nz(g('tt'))==='roi'||pd(g('dong')))){const payment={id:uid(),eid:e.id,date:pd(g('dong'))||start,amt:price,m:'CK'};if(isManager())pendingPayments.push(payment);else S.pay.push(payment)}});
+ if(n){save();if(isManager()&&pendingPayments.length){while(cloudBusy||cloudQueued)await new Promise(r=>setTimeout(r,80));for(const payment of pendingPayments){await managerRpc('manager_record_payment',{p_eid:String(payment.eid),p_date:payment.date,p_amount:Number(payment.amt),p_method:String(payment.m||'CK')})}await loadCloudState()}}
  return n}
 function importForm(){openForm('Nhập từ Google Sheet',[{msg:'Trong Google Sheet, bôi đen các dòng cần nhập (kể cả dòng tiêu đề), nhấn Ctrl+C rồi dán vào ô dưới.'+(window.claude?' Trang này chạy trong Claude nên không đọc được link Google Sheet, bạn dán dữ liệu như trên nhé.':' Hoặc dán link Sheet đã chia sẻ “bất kỳ ai có link”, nhưng nếu lỗi thì hãy dán dữ liệu.')}],async d=>{
   let t=d.data||'';if(!t.trim()&&d.url){const id=(d.url.match(/\/d\/([\w-]+)/)||[])[1];try{t=await(await fetch('https://docs.google.com/spreadsheets/d/'+id+'/gviz/tq?tqx=out:csv')).text()}catch(x){openForm('Không đọc được link',[{msg:'Google không cho trang này đọc link, hoặc Sheet chưa chia sẻ công khai. Hãy sao chép dữ liệu từ Sheet và dán vào ô nhập.'}],()=>importForm(),'Thử lại');return}}
   if(!t.trim()){openForm('Chưa có dữ liệu',[{msg:'Ô nhập đang trống. Hãy dán dữ liệu sao chép từ Google Sheet.'}],()=>importForm(),'Thử lại');return}
-  const n=importRows(parseTable(t));if(!n){openForm('Không nhập được dòng nào',[{msg:'Có thể dữ liệu đã có sẵn, hoặc các cột không đúng thứ tự (Tên, SDT, Lớp, Tháng...). Hãy bôi đen cả dòng tiêu đề khi sao chép.'}],()=>{},'Đóng');return}
+  const n=await importRows(parseTable(t));if(!n){openForm('Không nhập được dòng nào',[{msg:'Có thể dữ liệu đã có sẵn, hoặc các cột không đúng thứ tự (Tên, SDT, Lớp, Tháng...). Hãy bôi đen cả dòng tiêu đề khi sao chép.'}],()=>{},'Đóng');return}
   openForm('Đã nhập '+n+' học viên',[{msg:'Bạn xem lại ở tab Học viên và Lớp học nhé.'}],()=>{},'Đóng');save()},'Nhập');
  $('#fb').insertAdjacentHTML('beforeend',(window.claude?'':'<label>Link Google Sheet (không bắt buộc)<input name="url"></label>')+'<label>Chọn file CSV tải từ Google Sheet (Tệp, Tải xuống, .csv)<input type="file" accept=".csv,.tsv,.txt"></label><label>Hoặc dán dữ liệu đã sao chép từ Sheet<textarea name="data" rows="7"></textarea></label>');
  $('#fb input[type=file]').onchange=ev=>{const f=ev.target.files[0];if(f)f.text().then(t=>{$('#fb textarea').value=t})}}
