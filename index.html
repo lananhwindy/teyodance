@@ -113,6 +113,12 @@ function setupRoleNav(){
 }
 let cloudBusy=false,cloudQueued=false,applyingRemote=false,realtimeChannel=null;
 const sync=t=>$('#sync').textContent=t;
+async function managerRpc(name,args={}){const {data,error}=await supabaseClient.rpc(name,args);if(error)throw error;return data}
+async function recordStudentPayment(row){if(!isManager()){S.pay.push(row);save();return}
+ save();while(cloudBusy||cloudQueued)await new Promise(r=>setTimeout(r,80));
+ await managerRpc('manager_record_payment',{p_eid:String(row.eid),p_date:row.date,p_amount:Number(row.amt),p_method:String(row.m||'TM')});
+ await loadCloudState();sync('Đã ghi nhận khoản thu và cập nhật công nợ');}
+
 function save(){
  autoRenew();
  try{localStorage.setItem('studio',JSON.stringify(S))}catch(e){}
@@ -126,16 +132,17 @@ async function persistCloud(){
  cloudBusy=true;cloudQueued=false;
  const snapshot=JSON.parse(JSON.stringify(S)),expected=cloudVersion;
  try{
-  const {data,error}=await supabaseClient.from('studio_state')
-   .update({data:snapshot,version:expected+1,updated_at:new Date().toISOString(),updated_by:currentUser.id})
-   .eq('studio_id',currentStudioId).eq('version',expected).select('version').maybeSingle();
-  if(error)throw error;
-  if(!data){
-   sync('Có thay đổi từ máy kia. Đang tải dữ liệu mới để tránh ghi đè.');
-   await loadCloudState(true);
+  if(isManager()){
+   const result=await managerRpc('manager_save_state',{p_data:snapshot,p_expected_version:expected});
+   if(result&&result.conflict){sync('Máy kia vừa cập nhật. Đang tải dữ liệu mới…');await loadCloudState(true)}
+   else{cloudVersion=Number(result&&result.version)||expected+1;sync('Đã đồng bộ · phiên bản '+cloudVersion)}
   }else{
-   cloudVersion=Number(data.version)||expected+1;
-   sync('Đã đồng bộ · phiên bản '+cloudVersion);
+   const {data,error}=await supabaseClient.from('studio_state')
+    .update({data:snapshot,version:expected+1,updated_at:new Date().toISOString(),updated_by:currentUser.id})
+    .eq('studio_id',currentStudioId).eq('version',expected).select('version').maybeSingle();
+   if(error)throw error;
+   if(!data){sync('Có thay đổi từ máy kia. Đang tải dữ liệu mới để tránh ghi đè.');await loadCloudState(true)}
+   else{cloudVersion=Number(data.version)||expected+1;sync('Đã đồng bộ · phiên bản '+cloudVersion)}
   }
  }catch(err){
   console.error('Supabase save error:',err);
@@ -146,8 +153,14 @@ async function persistCloud(){
  }
 }
 async function loadCloudState(fromConflict=false){
- const {data,error}=await supabaseClient.from('studio_state')
-  .select('data,version').eq('studio_id',currentStudioId).maybeSingle();
+ let data,error;
+ if(isManager()){
+  const result=await managerRpc('manager_get_state');
+  data=result?{data:result.data||{},version:result.version}:null;
+ }else{
+  const response=await supabaseClient.from('studio_state').select('data,version').eq('studio_id',currentStudioId).maybeSingle();
+  data=response.data;error=response.error;
+ }
  if(error)throw error;
  if(data){
   applyingRemote=true;
@@ -157,6 +170,7 @@ async function loadCloudState(fromConflict=false){
   applyingRemote=false;render();
   if(fromConflict)sync('Đã tải dữ liệu mới nhất từ máy kia. Vui lòng kiểm tra thao tác vừa thực hiện.');
  }else{
+  if(isManager())throw new Error('Studio chưa có dữ liệu. Admin cần đăng nhập và khởi tạo dữ liệu trước.');
   let initial=def();
   try{const old=localStorage.getItem('studio');if(old)initial=Object.assign(def(),JSON.parse(old))}catch(e){}
   S=initial;
@@ -206,7 +220,7 @@ function enrolOld(pre={}){const P=S.packages;if(!P.length){openForm('Chưa có g
   {k:'amt',l:'Số tiền đã đóng (để 0 nếu chưa đóng)',t:'number',v:first.price},
   {k:'m',l:'Hình thức',t:'select',o:METH}],d=>{
   const e={id:uid(),name:d.name.trim(),phone:d.phone.trim(),pid:d.pid,start:d.start};S.enr.push(e);
-  if(+d.amt>0)S.pay.push({id:uid(),eid:e.id,date:today(),amt:+d.amt,m:d.m});save()},'Đăng ký');
+  if(+d.amt>0){recordStudentPayment({id:uid(),eid:e.id,date:today(),amt:+d.amt,m:d.m}).catch(x=>sync('Lỗi ghi nhận khoản thu: '+x.message))}else save()},'Đăng ký');
  const f=$('#f');f.pid.onchange=()=>f.amt.value=pk(f.pid.value).price}
 function payFormOld(eid){const e=S.enr.find(x=>x.id===eid),i=info(e);
  openForm('Thu tiền: '+e.name,[{msg:`Gói ${i.p.name}, còn nợ ${fmt(i.debt)}`},{k:'date',l:'Ngày đóng',t:'date',v:today(),r:1},{k:'amt',l:'Số tiền (đ)',t:'number',v:i.debt,r:1},{k:'m',l:'Hình thức',t:'select',o:METH}],
@@ -227,7 +241,7 @@ home(){const n=new Date(),nx=new Date(n.getFullYear(),n.getMonth()+1,1),D=due(),
  <div class="stats"><div class="st"><span>Đang học</span><b>${act}</b></div><div class="st"><span>Đã thu tháng này</span><b>${fmt(got)}</b></div><div class="st"><span>Đang còn nợ</span><b>${fmt(debts.reduce((s,x)=>s+x.i.debt,0))}</b></div></div>
  <h2>Chưa đóng tiền tháng này</h2>${D.length?`<div class="scroll"><table><tr><th>Học viên</th><th>Gói</th><th>Kỳ mới</th><th class="r">Cần thu</th><th></th></tr>${rows}</table></div>`:'<div class="scroll empty">Chưa có ai đến hạn. Thêm học viên ở tab Học viên.</div>'}
  ${trialsHtml()}${debts.length?`<h2>Học viên còn nợ</h2><div class="scroll"><table>${debts.map(({e,i})=>`<tr style="background:${bgc(ccol(cls(e.cid)))}"><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div></td><td>${esc(i.p.name)}</td><td class="r"><b>${fmt(i.debt)}</b></td><td><button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button></td></tr>`).join('')}</table></div>`:''}`},
-students(){return `<div class="tool"><input type="search" id="q" placeholder="Tìm theo tên hoặc số điện thoại" value="${esc(q)}"><label class="m"><input type="checkbox" id="sa" ${showAll?'checked':''} style="width:auto"> Hiện cả lịch sử và người đã nghỉ</label><button class="p" data-a="new">Đăng ký học viên</button><button class="b" data-a="imp">Nhập từ Google Sheet</button></div><div id="sl"></div><div id="dl2"></div>`},
+students(){return `<div class="tool"><input type="search" id="q" placeholder="Tìm theo tên hoặc số điện thoại" value="${esc(q)}"><label class="m"><input type="checkbox" id="sa" ${showAll?'checked':''} style="width:auto"> Hiện cả lịch sử và người đã nghỉ</label><button class="p" data-a="new">Đăng ký học viên</button>${isManager()?'':'<button class="b" data-a="imp">Nhập từ Google Sheet</button>'}</div><div id="sl"></div><div id="dl2"></div>`},
 attOld(){const L=S.enr.filter(e=>!e.left).map(e=>({e,i:info(e)})).filter(({e,i})=>i.st!=='bad'||S.att.some(a=>a.eid===e.id&&a.date===adate));
  const c=S.att.filter(a=>a.date===adate).length;
  return `<div class="tool"><input type="date" id="ad" value="${adate}"><span class="m">${c} học viên có mặt</span></div>
@@ -245,7 +259,7 @@ function enrol(pre={}){const C=S.classes;if(!C.length){openForm('Chưa có lớp
  {k:'start',l:'Ngày bắt đầu (vào giữa chừng thì chọn ngày vào học)',t:'date',v:pre.start||today(),r:1},
  {k:'kind',l:'Cách tính kỳ đầu (nếu vào giữa tháng)',t:'select',o:[['full','Học đủ số buổi của khóa từ ngày vào'],['pro','Tính theo số buổi còn lại của tháng']]},{k:'grp',l:'Học theo nhóm bạn?',t:'select',o:[['0','Không'],['1','Có']]},{k:'two',l:'Học cùng lúc 2 lớp?',t:'select',o:[['0','Không'],['1','Có']]},{k:'price',l:'Học phí (đ), có thể sửa nếu tính riêng',t:'number',v:pr,r:1},{k:'amt',l:'Đã đóng (đ)',t:'number',v:pr},{k:'m',l:'Hình thức thanh toán',t:'select',o:METH},{k:'note',l:'Ghi chú / lý do giảm giá'},{k:'parent',l:'Phụ huynh (nếu là trẻ em)'},{k:'src',l:'Biết studio qua đâu',t:'select',o:[['','Chưa rõ'],['FB','Facebook'],['TT','TikTok'],['BB','Bạn bè giới thiệu'],['KH','Khác']]}],d=>{
   const e={id:uid(),name:d.name.trim(),phone:d.phone.trim(),cid:d.cid,plan:d.plan,start:d.start,price:+d.price,tot:(d.kind==='pro'&&d.plan==='m1'&&remMonth(d.cid,d.start)<cls(d.cid).spm)?remMonth(d.cid,d.start):null,grp:d.grp==='1',two:d.two==='1',note:(d.note||'').trim(),parent:(d.parent||'').trim(),src:d.src||''};S.enr.push(e);
-  if(+d.amt>0)S.pay.push({id:uid(),eid:e.id,date:today(),amt:+d.amt,m:d.m});save()},'Đăng ký');
+  if(+d.amt>0){recordStudentPayment({id:uid(),eid:e.id,date:today(),amt:+d.amt,m:d.m}).catch(x=>sync('Lỗi ghi nhận khoản thu: '+x.message))}else save()},'Đăng ký');
  const f=$('#f');$('#fb').insertAdjacentHTML('beforeend','<p id="hint" class="m"></p>');
  const upd=()=>{const c=cls(f.cid.value),o={grp:f.grp.value==='1',two:f.two.value==='1'};let pr=planPrice(c,f.plan.value,o),h='';
   if(f.plan.value==='m1'&&f.start.value){const rem=remMonth(c.id,f.start.value);h='Từ ngày này đến hết tháng còn '+rem+'/'+c.spm+' buổi theo lịch.';
@@ -327,7 +341,7 @@ function rows(){const k=q.trim().toLowerCase();
  const L=S.enr.filter(e=>(showAll||!e.left&&!hidden(e))&&(!k||e.name.toLowerCase().includes(k)||e.phone.includes(k))).sort((a,b)=>a.start<b.start?1:-1);
  if(!L.length)return '<div class="scroll empty">Chưa có học viên nào. Bấm “Đăng ký học viên” để bắt đầu.</div>';
  return `<div class="scroll"><table><tr><th>Học viên</th><th>Gói và thời hạn</th><th>Số buổi</th><th>Học phí</th><th>Tình trạng</th><th></th></tr>${L.map(e=>{const i=info(e);
- return `<tr><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div></td><td>${cd(e.cid)}${esc(i.p.name)}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' dự kiến xong ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td></tr>`}).join('')}</table></div>`}
+ return `<tr><td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div></td><td>${cd(e.cid)}${esc(i.p.name)}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' dự kiến xong ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button>${isManager()?'':'<button class="b" data-a="del" data-id="'+e.id+'">Xóa</button>'}</td></tr>`}).join('')}</table></div>`}
 const bgc=col=>`color-mix(in srgb,${esc(col)} 24%,var(--sf))`;
 const fg=c=>{if(!/^#[0-9a-f]{6}$/i.test(c))return '#fff';const n=parseInt(c.slice(1),16),r=n>>16,g=n>>8&255,b=n&255;return (r*299+g*587+b*114)/1000>150?'#2a1f3d':'#fff'};
 function rows(){const k=q.trim().toLowerCase();
@@ -336,7 +350,7 @@ function rows(){const k=q.trim().toLowerCase();
  const ids=[...S.classes.map(c=>c.id),...new Set(L.map(e=>e.cid).filter(id=>!S.classes.some(c=>c.id===id)))];
  const G=ids.map(id=>({id,L:L.filter(e=>e.cid===id).sort((a,b)=>a.name.localeCompare(b.name,'vi')||(a.start<b.start?1:-1))})).filter(g=>g.L.length);
  return `<div class="scroll"><table><tr><th>Lớp</th><th>Học viên</th><th>Hình thức và thời hạn</th><th>Số buổi</th><th>Học phí</th><th>Tình trạng</th><th>Ghi chú</th><th></th></tr>${G.map(g=>g.L.map((e,j)=>{const i=info(e),c=cls(g.id),col=ccol(c);
- return `<tr style="background:${bgc(col)}">${j?'':`<td rowspan="${g.L.length}" style="background:${esc(col)};color:${fg(col)};font-weight:700;min-width:110px">${esc(c.name)}<div style="font-weight:400;font-size:12px">${esc(dl(c))}</div></td>`}<td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div>${e.grp||e.two?`<div>${e.grp?'<span class="chip ok">Nhóm bạn</span> ':''}${e.two?'<span class="chip ok">Học 2 lớp</span>':''}</div>`:''}${e.parent?`<div class="m">PH: ${esc(e.parent)}</div>`:''}${e.note?`<div class="m">${esc(e.note)}</div>`:''}</td><td>${esc(PL[e.plan]||'')}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' dự kiến xong ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${memoCell(e)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="pause" data-id="${e.id}">Bảo lưu</button><button class="b" data-a="move" data-id="${e.id}">Chuyển lớp</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td></tr>`}).join('')).join('')}</table></div>`}
+ return `<tr style="background:${bgc(col)}">${j?'':`<td rowspan="${g.L.length}" style="background:${esc(col)};color:${fg(col)};font-weight:700;min-width:110px">${esc(c.name)}<div style="font-weight:400;font-size:12px">${esc(dl(c))}</div></td>`}<td><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div>${e.grp||e.two?`<div>${e.grp?'<span class="chip ok">Nhóm bạn</span> ':''}${e.two?'<span class="chip ok">Học 2 lớp</span>':''}</div>`:''}${e.parent?`<div class="m">PH: ${esc(e.parent)}</div>`:''}${e.note?`<div class="m">${esc(e.note)}</div>`:''}</td><td>${esc(PL[e.plan]||'')}<div class="m">${vd(e.start)}${i.exp?(i.rem<=0?' đến ':' dự kiến xong ')+vd(i.exp):''}</div></td><td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td><td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td><td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td><td>${memoCell(e)}</td><td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="pause" data-id="${e.id}">Bảo lưu</button><button class="b" data-a="move" data-id="${e.id}">Chuyển lớp</button>${isManager()?'':'<button class="b" data-a="del" data-id="'+e.id+'">Xóa</button>'}</td></tr>`}).join('')).join('')}</table></div>`}
 let rm=today().slice(0,7);
 const paused=(e,s)=>!!e&&(e.pause||[]).some(p=>s>=p.from&&s<=p.to);
 const tmin=t=>{const[h,m]=(t||'0:0').split(':').map(Number);return h*60+m};
@@ -423,7 +437,7 @@ const excNote=(cid,ym)=>{const L=S.exc.filter(x=>x.cid===cid&&x.date.startsWith(
 function offForm(id,date){openForm('Nghỉ buổi '+vd(date)+': '+cls(id).name,[{k:'why',l:'Lý do nghỉ (không bắt buộc)'},{k:'how',l:'Bù buổi này như thế nào?',t:'select',o:[['next','Dời sang cuối khóa (tính sang tháng sau)'],['day','Dạy bù vào ngày khác']]},{k:'mk',l:'Ngày dạy bù (nếu chọn dạy bù)',t:'date',v:addD(date,7)}],d=>{const x={cid:id,date,t:'off',why:d.why.trim()};if(d.how==='day'&&d.mk){x.mk=d.mk;S.exc.push({cid:id,date:d.mk,t:'extra',of:date})}S.exc.push(x);save()},'Xác nhận nghỉ')}
 function payForm(eid){const e=S.enr.find(x=>x.id===eid),i=info(e),can=(e.plan==='m1'||e.plan==='m3')&&i.paid===0;
  openForm('Thu tiền: '+e.name,[{msg:cls(e.cid).name+' · '+PL[e.plan]+' · còn nợ '+fmt(i.debt)}].concat(can?[{k:'plan',l:'Kỳ này đóng theo',t:'select',o:[['m1','1 tháng'],['m3','Combo 3 tháng']],v:e.plan},{k:'price',l:'Học phí kỳ này (đ)',t:'number',v:e.price,r:1}]:[],[{k:'date',l:'Ngày đóng',t:'date',v:today(),r:1},{k:'amt',l:'Số tiền thu (đ)',t:'number',v:i.debt,r:1},{k:'m',l:'Hình thức',t:'select',o:METH}]),
-  d=>{if(d.plan){e.plan=d.plan;e.price=+d.price}if(+d.amt>0)S.pay.push({id:uid(),eid,date:d.date,amt:+d.amt,m:d.m});save()});
+  d=>{if(d.plan){e.plan=d.plan;e.price=+d.price}if(+d.amt>0){recordStudentPayment({id:uid(),eid,date:d.date,amt:+d.amt,m:d.m}).catch(x=>sync('Lỗi ghi nhận khoản thu: '+x.message))}else save()});
  const f=$('#f');if(f.plan)f.plan.onchange=()=>{f.price.value=f.amt.value=planPrice(cls(e.cid),f.plan.value,e)}}
 $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,id=b.dataset.id;
  if(a==='sub')openForm('Giáo viên dạy thay: '+cls(id).name+' ngày '+vd(adate),[{msg:'Chọn người dạy buổi này. Lương buổi này tính cho người dạy thay, không tính cho giáo viên của lớp.'},{k:'tid',l:'Người dạy',t:'select',o:[['','Giáo viên của lớp (mặc định)'],['me','Tôi dạy (không tính lương)'],...S.teachers.filter(t=>!t.off).map(t=>[t.id,t.name])],v:(S.sub.find(x=>x.cid===id&&x.date===adate)||{}).tid||''}],d=>{S.sub=S.sub.filter(x=>!(x.cid===id&&x.date===adate));if(d.tid)S.sub.push({cid:id,date:adate,tid:d.tid});save()});
@@ -448,7 +462,7 @@ $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if
  else if(a==='msg2'&&e){openForm('Tin nhắn nhắc đóng tiền',[{msg:'Bạn có thể sửa nội dung trước khi sao chép.'}],d=>{try{navigator.clipboard.writeText(d.text)}catch(x){}},'Sao chép');$('#fb').insertAdjacentHTML('beforeend','<label>Nội dung<textarea name="text" rows="6"></textarea></label>');$('#fb textarea').value=fillTpl(e)}
  else if(a==='tpl'){openForm('Sửa mẫu tin nhắn nhắc',[{msg:'Dùng {ten}, {lop}, {ngay}, {tien} để tự điền tên học viên, tên lớp, ngày bắt đầu và số tiền.'}],d=>{S.cfg.tpl=d.tpl.trim()===TPL0?'':d.tpl.trim();save()},'Lưu mẫu');$('#fb').insertAdjacentHTML('beforeend','<label>Mẫu tin nhắn<textarea name="tpl" rows="6"></textarea></label>');$('#fb textarea').value=S.cfg.tpl||TPL0}
  else if(a==='left2'&&e){const i=info(e);
-  if(!e.left&&i.paid>0&&i.rem>0&&i.p.months>0)openForm('Học viên nghỉ: '+e.name,[{msg:'Đã đóng '+fmt(i.paid)+', còn '+i.rem+' buổi chưa học. Mặc định không hoàn tiền: khoản đã thu vẫn tính vào doanh thu. Nếu có hoàn tiền thì nhập số tiền hoàn bên dưới.'},{k:'refund',l:'Số tiền hoàn lại (đ), để 0 nếu không hoàn',t:'number',v:0}],d=>{if(+d.refund>0)S.pay.push({id:uid(),eid:e.id,date:today(),amt:-Math.abs(+d.refund),m:'CK'});doLeave(e)},'Xác nhận nghỉ');
+  if(!e.left&&i.paid>0&&i.rem>0&&i.p.months>0){if(isManager())ask('Học viên nghỉ: '+e.name,'Đã đóng '+fmt(i.paid)+', còn '+i.rem+' buổi chưa học. Manager không có quyền xử lý hoàn tiền; hãy chuyển Admin nếu cần hoàn.',()=>doLeave(e));else openForm('Học viên nghỉ: '+e.name,[{msg:'Đã đóng '+fmt(i.paid)+', còn '+i.rem+' buổi chưa học. Mặc định không hoàn tiền: khoản đã thu vẫn tính vào doanh thu. Nếu có hoàn tiền thì nhập số tiền hoàn bên dưới.'},{k:'refund',l:'Số tiền hoàn lại (đ), để 0 nếu không hoàn',t:'number',v:0}],d=>{if(+d.refund>0)S.pay.push({id:uid(),eid:e.id,date:today(),amt:-Math.abs(+d.refund),m:'CK'});doLeave(e)},'Xác nhận nghỉ')}
   else doLeave(e)}});
 const RD=7,memoKey=e=>e.name+'|'+e.phone;
 const memoCell=e=>{const m=(S.memo||{})[memoKey(e)];return `<div class="note${m?' has':''}" data-a="memo" data-id="${e.id}">${m?esc(m):'<span class="m">+ ghi chú</span>'}</div>`};
@@ -500,7 +514,7 @@ function matchF(e,i,home){if(F.cid&&e.cid!==F.cid)return false;if(F.days&&dkey(c
  return true}
 function filterBar(full){const o=(v,t,cur)=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(t)}</option>`,sel=(k,L)=>`<select data-f="${k}">${L.map(x=>o(x[0],x[1],F[k])).join('')}</select>`;
  return `<div class="fbar"><input type="search" id="fq" placeholder="Tìm tên hoặc SDT" value="${esc(F.q)}">${sel('cid',[['','Tất cả lớp']].concat(S.classes.map(c=>[c.id,clabel(c)])))}${sel('days',[['','Tất cả lịch (thứ)']].concat([...new Set(S.classes.map(dkey))].map(k=>[k,'Thứ '+k.split(',').map(x=>x==8?'CN':x).join('-')])))}${sel('pay',[['','Đóng tiền: tất cả'],['unpaid','Chưa đóng'],['part','Đóng một phần'],['debt','Còn nợ (cả hai)'],['paid','Đã đóng đủ']])}${sel('plan',[['','Gói: tất cả'],['m1','1 tháng'],['m3','Combo 3 tháng'],['single','Học lẻ'],['trial','Học thử']])}${full?sel('st',[['active','Đang học'],['new','Khóa mới'],['done','Học đủ buổi'],['left','Đã nghỉ'],['all','Tất cả']])+sel('sort',[['cls','Xếp theo lớp'],['name','Theo tên'],['end','Hết khóa gần nhất'],['unpaid','Chưa đóng trước']]):''}<button class="b" data-a="fclear">Xóa bộ lọc</button></div>`}
-V.students=()=>`<div class="tool"><button class="p" data-a="new">Đăng ký học viên</button><button class="b" data-a="imp">Nhập từ Google Sheet</button></div>${filterBar(true)}<div id="sl"></div>`;
+V.students=()=>`<div class="tool"><button class="p" data-a="new">Đăng ký học viên</button>${isManager()?'':'<button class="b" data-a="imp">Nhập từ Google Sheet</button>'}</div>${filterBar(true)}<div id="sl"></div>`;
 function rows(){
  const ci=e=>S.classes.findIndex(c=>c.id===e.cid);
  const L=S.enr.map(e=>({e,i:info(e)})).filter(x=>matchF(x.e,x.i));
@@ -520,7 +534,7 @@ function rows(){
  <td>${i.used}/${i.p.sessions}<div class="bar"><i style="width:${Math.min(100,i.p.sessions?i.used/i.p.sessions*100:0)}%"></i></div></td>
  <td>${fmt(i.paid)}${i.debt?`<div class="m" style="color:var(--bad)">Nợ ${fmt(i.debt)}</div>`:''}</td>
  <td>${e.left?'<span class="chip bad">Đã nghỉ</span>':chip(i)}</td>
- <td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="pause" data-id="${e.id}">Bảo lưu</button><button class="b" data-a="move" data-id="${e.id}">Chuyển lớp</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td>
+ <td>${i.debt?`<button class="b" data-a="pay" data-id="${e.id}">Thu tiền</button>`:''}<button class="b" data-a="left2" data-id="${e.id}">${e.left?'Học lại':'Nghỉ'}</button><button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="pause" data-id="${e.id}">Bảo lưu</button><button class="b" data-a="move" data-id="${e.id}">Chuyển lớp</button>${isManager()?'':'<button class="b" data-a="del" data-id="'+e.id+'">Xóa</button>'}</td>
  <td class="note-col">${memoCell(e)}</td></tr>`}).join('')}</table></div></details>`).join('');
 }
 $('#app').addEventListener('change',e=>{const k=e.target.dataset.f;if(k){F[k]=e.target.value;render()}});
@@ -552,7 +566,7 @@ function trialForm(pre){pre=pre||{};const C=S.classes;if(!C.length){openForm('Ch
  openForm('Đăng ký học thử',[{k:'name',l:'Họ tên',list:'names',r:1},{k:'phone',l:'Số điện thoại'},{k:'cid',l:'Lớp học thử',t:'select',o:C.map(c=>[c.id,clabel(c)]),v:c0.id},{k:'start',l:'Ngày học thử (tự điền theo lịch lớp, sửa được)',t:'date',v:pre.start||nextSched(c0.id,today()),r:1},{k:'fee',l:'Phí học thử (đ)',t:'number',v:c0.trial||0},{k:'paid',l:'Đã thu phí chưa?',t:'select',o:[['0','Chưa thu'],['1','Đã thu']]},{k:'src',l:'Biết studio qua đâu',t:'select',o:SRCO},{k:'cb',l:'Hẹn gọi lại sau buổi học thử (không bắt buộc)',t:'date'},{k:'note',l:'Ghi chú'}],d=>{
   const e={id:uid(),name:d.name.trim(),phone:d.phone.trim(),cid:d.cid,plan:'trial',start:d.start,price:+d.fee||0,src:d.src||'',cb:d.cb||'',note:'',parent:''};S.enr.push(e);
   if(d.note.trim()){S.memo=S.memo||{};S.memo[memoKey(e)]=d.note.trim()}
-  if(d.paid==='1'&&e.price>0)S.pay.push({id:uid(),eid:e.id,date:today(),amt:e.price,m:'TM'});save()},'Lưu');
+  if(d.paid==='1'&&e.price>0){recordStudentPayment({id:uid(),eid:e.id,date:today(),amt:e.price,m:'TM'}).catch(x=>sync('Lỗi ghi nhận khoản thu: '+x.message))}else save()},'Lưu');
  const f=$('#f');f.cid.onchange=()=>{const c=cls(f.cid.value);f.start.value=nextSched(c.id,today());f.fee.value=c.trial||0}}
 V.tr=()=>{const T=S.enr.filter(e=>e.plan==='trial').map(e=>({e,i:info(e),s:tst(e)})),cnt=k=>T.filter(x=>x.s[0]===k).length,att=T.filter(x=>['den','chot','mat'].includes(x.s[0])&&!x.e.noshow).length;
  const L=T.filter(x=>(TFs==='all'||(TFs==='mat'?['mat','vang'].includes(x.s[0]):x.s[0]===TFs))&&(!TFc||x.e.cid===TFc)),pr={cho:0,den:1},dow=s=>{const d=new Date(s+'T00:00').getDay();return d===0?'CN':'T'+(d+1)};
@@ -561,7 +575,7 @@ V.tr=()=>{const T=S.enr.filter(e=>e.plan==='trial').map(e=>({e,i:info(e),s:tst(e
  return `<div class="tool"><button class="p" data-a="newtr">Đăng ký học thử</button></div><div class="stats"><div class="st"><span>Chờ học thử</span><b>${cnt('cho')}</b></div><div class="st"><span>Đã học, chờ chốt</span><b>${cnt('den')}</b></div><div class="st"><span>Đã chốt đăng ký</span><b>${cnt('chot')}</b></div><div class="st"><span>Tỉ lệ chốt</span><b>${att?Math.round(cnt('chot')/att*100):0}%</b></div></div>
 <div class="fbar" style="margin-top:12px"><select data-t="s">${[['all','Tất cả trạng thái'],['cho','Chờ học thử'],['den','Đã học, chờ chốt'],['chot','Đã chốt'],['mat','Không chốt / vắng']].map(o=>op(o[0],o[1],TFs)).join('')}</select><select data-t="c">${op('','Tất cả lớp',TFc)}${S.classes.map(c=>op(c.id,clabel(c),TFc)).join('')}</select></div>
 ${L.length?`<div class="scroll"><table><tr><th>Học viên</th><th>Lớp</th><th>Ngày học thử</th><th>Phí</th><th>Nguồn</th><th>Trạng thái</th><th></th><th>Ghi chú</th></tr>${L.map(({e,i,s})=>{const c=cls(e.cid),col=ccol(c),open=s[0]==='cho'||s[0]==='den';
- return `<tr style="background:${bgl(col)}"><td style="border-left:6px solid ${esc(col)}"><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div></td><td>${esc(c.name)}<div class="m">${esc(dl(c))}</div></td><td>${vd(e.start)} <span class="m">${dow(e.start)}</span></td><td>${fmt(e.price)}${i.debt>0?'<div class="m" style="color:var(--bad)">Chưa thu '+fmt(i.debt)+'</div>':e.price>0?'<div class="m">Đã thu</div>':''}</td><td>${esc(SRC[e.src||'']||'')}</td><td><span class="chip ${s[2]}">${s[1]}</span>${e.cb?`<div class="m"${open&&e.cb<=today()?' style="color:var(--bad)"':''}>Gọi lại ${vd(e.cb)}</div>`:''}${e.tlostWhy?`<div class="m">${esc(e.tlostWhy)}</div>`:''}</td><td>${open?`<button class="b" data-a="trconv" data-id="${e.id}">Chốt đăng ký</button><button class="b" data-a="trlost" data-id="${e.id}">Không chốt</button><button class="b" data-a="trcb" data-id="${e.id}">Hẹn gọi lại</button>`:s[0]==='mat'||s[0]==='vang'?`<button class="b" data-a="trreopen" data-id="${e.id}">Mở lại</button>`:''}${e.start<=today()&&s[0]!=='chot'?`<button class="b" data-a="trns" data-id="${e.id}">${e.noshow?'Đã đến':'Vắng'}</button>`:''}${i.debt>0?`<button class="b" data-a="pay" data-id="${e.id}">Thu phí</button>`:''}<button class="b" data-a="edit" data-id="${e.id}">Sửa</button><button class="b" data-a="del" data-id="${e.id}">Xóa</button></td><td>${memoCell(e)}</td></tr>`}).join('')}</table></div>`:'<div class="scroll empty">Chưa có ai đăng ký học thử. Bấm “Đăng ký học thử” để thêm.</div>'}`};
+ return `<tr style="background:${bgl(col)}"><td style="border-left:6px solid ${esc(col)}"><b>${esc(e.name)}</b><div class="m">${esc(e.phone)}</div></td><td>${esc(c.name)}<div class="m">${esc(dl(c))}</div></td><td>${vd(e.start)} <span class="m">${dow(e.start)}</span></td><td>${fmt(e.price)}${i.debt>0?'<div class="m" style="color:var(--bad)">Chưa thu '+fmt(i.debt)+'</div>':e.price>0?'<div class="m">Đã thu</div>':''}</td><td>${esc(SRC[e.src||'']||'')}</td><td><span class="chip ${s[2]}">${s[1]}</span>${e.cb?`<div class="m"${open&&e.cb<=today()?' style="color:var(--bad)"':''}>Gọi lại ${vd(e.cb)}</div>`:''}${e.tlostWhy?`<div class="m">${esc(e.tlostWhy)}</div>`:''}</td><td>${open?`<button class="b" data-a="trconv" data-id="${e.id}">Chốt đăng ký</button><button class="b" data-a="trlost" data-id="${e.id}">Không chốt</button><button class="b" data-a="trcb" data-id="${e.id}">Hẹn gọi lại</button>`:s[0]==='mat'||s[0]==='vang'?`<button class="b" data-a="trreopen" data-id="${e.id}">Mở lại</button>`:''}${e.start<=today()&&s[0]!=='chot'?`<button class="b" data-a="trns" data-id="${e.id}">${e.noshow?'Đã đến':'Vắng'}</button>`:''}${i.debt>0?`<button class="b" data-a="pay" data-id="${e.id}">Thu phí</button>`:''}<button class="b" data-a="edit" data-id="${e.id}">Sửa</button>${isManager()?'':'<button class="b" data-a="del" data-id="'+e.id+'">Xóa</button>'}</td><td>${memoCell(e)}</td></tr>`}).join('')}</table></div>`:'<div class="scroll empty">Chưa có ai đăng ký học thử. Bấm “Đăng ký học thử” để thêm.</div>'}`};
 const trialBrief=()=>{const T=S.enr.filter(e=>e.plan==='trial').map(e=>tst(e)[0]),a=T.filter(k=>k==='cho').length,b=T.filter(k=>k==='den').length;return a+b?`<div class="m" style="margin-top:14px">Học thử: ${a} người chờ học, ${b} người chờ chốt. <button class="b" data-a="gotr">Mở mục Học thử</button></div>`:''};
 $('#app').addEventListener('change',e=>{const k=e.target.dataset.t;if(k){if(k==='s')TFs=e.target.value;else TFc=e.target.value;render()}});
 $('#app').addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,e=S.enr.find(x=>x.id===b.dataset.id);
@@ -635,6 +649,11 @@ function showAuth(message=''){
 function hideAuth(){$('#authGate').style.display='none'}
 async function startRealtime(){
  if(realtimeChannel)await supabaseClient.removeChannel(realtimeChannel);
+ if(isManager()){
+  if(window.managerPoll)clearInterval(window.managerPoll);
+  window.managerPoll=setInterval(async()=>{try{if(cloudBusy||cloudQueued)return;const result=await managerRpc('manager_get_state');if(result&&Number(result.version)>cloudVersion){applyingRemote=true;S=Object.assign(def(),result.data||{});cloudVersion=Number(result.version);applyingRemote=false;try{localStorage.setItem('studio',JSON.stringify(S))}catch(e){}render();sync('Đã nhận cập nhật mới')}}catch(e){console.warn('Manager refresh:',e.message)}},5000);
+  return;
+ }
  realtimeChannel=supabaseClient.channel('studio-state-'+currentStudioId)
   .on('postgres_changes',{event:'UPDATE',schema:'public',table:'studio_state',filter:'studio_id=eq.'+currentStudioId},payload=>{
    const incoming=payload.new;
@@ -688,6 +707,7 @@ $('#loginForm').addEventListener('submit',async ev=>{
  finally{btn.disabled=false;btn.textContent='Đăng nhập'}
 });
 $('#signOutBtn').onclick=async()=>{
+ if(window.managerPoll){clearInterval(window.managerPoll);window.managerPoll=null}
  if(realtimeChannel)await supabaseClient.removeChannel(realtimeChannel);
  await supabaseClient.auth.signOut();currentUser=null;currentStudioId=null;currentRole='admin';view='home';setupRoleNav();showAuth('Bạn đã đăng xuất.');
 };
@@ -697,7 +717,7 @@ $('#signOutBtn').onclick=async()=>{
   supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
   await bootAfterLogin();
   supabaseClient.auth.onAuthStateChange((event,session)=>{
-   if(event==='SIGNED_OUT'||!session){currentUser=null;currentStudioId=null;currentRole='admin';view='home';setupRoleNav();showAuth('Phiên đăng nhập đã kết thúc.')}
+   if(event==='SIGNED_OUT'||!session){if(window.managerPoll){clearInterval(window.managerPoll);window.managerPoll=null}currentUser=null;currentStudioId=null;currentRole='admin';view='home';setupRoleNav();showAuth('Phiên đăng nhập đã kết thúc.')}
   });
  }catch(err){console.error(err);showAuth('Không khởi tạo được Supabase: '+(err.message||''))}
 })();
