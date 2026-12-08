@@ -28,24 +28,7 @@ jobs:
           export OBJECT_PATH
           ENCODED_PATH="$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["OBJECT_PATH"], safe="/"))')"
 
-          curl --fail-with-body --silent --show-error \
-            "${SUPABASE_URL}/rest/v1/studio_state?studio_id=eq.${STUDIO_ID}&select=studio_id,data,version,updated_at,updated_by" \
-            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Accept: application/json" \
-            -o studio-backup.json
-
-          python3 - <<'PY'
-          import json
-          with open("studio-backup.json", encoding="utf-8") as f:
-              rows = json.load(f)
-          if not isinstance(rows, list) or len(rows) != 1:
-              raise SystemExit(f"Expected exactly one studio_state row; found {len(rows) if isinstance(rows, list) else 'invalid response'}. Backup stopped.")
-          if not isinstance(rows[0].get("data"), dict) or not rows[0]["data"]:
-              raise SystemExit("Studio data is empty or invalid. Backup stopped to avoid storing an empty backup.")
-          PY
-
-          # Check the key type without printing the key itself.
+          # Identify the key role before any request; never print the key itself.
           python3 - <<'PY'
           import os, json, base64
           key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
@@ -58,7 +41,34 @@ jobs:
               except Exception:
                   print("API key token: JWT payload could not be decoded")
           else:
-              print("API key format: not a legacy JWT (this may be a newer secret key)")
+              print("API key format: not a legacy JWT (possibly a newer secret key)")
+          PY
+
+          # Capture the database REST response body to diagnose HTTP errors.
+          DB_HTTP_CODE="$(curl --silent --show-error \
+            -o studio-backup-response.txt \
+            -w "%{http_code}" \
+            "${SUPABASE_URL}/rest/v1/studio_state?studio_id=eq.${STUDIO_ID}&select=studio_id,data,version,updated_at,updated_by" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Accept: application/json")"
+
+          echo "Supabase database REST HTTP status: ${DB_HTTP_CODE}"
+          if [[ "${DB_HTTP_CODE}" -lt 200 || "${DB_HTTP_CODE}" -ge 300 ]]; then
+            echo "Supabase database REST response:"
+            cat studio-backup-response.txt
+            exit 1
+          fi
+          mv studio-backup-response.txt studio-backup.json
+
+          python3 - <<'PY'
+          import json
+          with open("studio-backup.json", encoding="utf-8") as f:
+              rows = json.load(f)
+          if not isinstance(rows, list) or len(rows) != 1:
+              raise SystemExit(f"Expected exactly one studio_state row; found {len(rows) if isinstance(rows, list) else 'invalid response'}. Backup stopped.")
+          if not isinstance(rows[0].get("data"), dict) or not rows[0]["data"]:
+              raise SystemExit("Studio data is empty or invalid. Backup stopped to avoid storing an empty backup.")
           PY
 
           # Capture the Storage response body so a 403 can be diagnosed.
